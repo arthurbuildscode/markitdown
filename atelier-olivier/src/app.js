@@ -25,6 +25,7 @@ const state = {
   selection: null, // zone sélectionnée (lasso) : les réglages et le pinceau s'y limitent
   reference: null, // photo « d'origine » pour la gomme du pinceau
   spaceDown: false,
+  handTool: false, // bouton « Déplacer » : le clic gauche déplace la photo dans tous les onglets
   busy: false,
   tab: 'reglages',
 };
@@ -1197,36 +1198,62 @@ function buildPanel() {
 }
 
 function setupStageInteractions() {
+  // --- Déplacement de la photo -------------------------------------------------------------
+  // Clic gauche avec l'outil « Déplacer » (ou hors des onglets Sélection / Pinceau), barre
+  // d'espace maintenue, clic droit ou clic sur la molette. Le suivi se fait sur la fenêtre
+  // entière, pour ne dépendre ni de la capture du pointeur ni du type de souris.
   let pan = null;
-  viewHost.addEventListener('contextmenu', (event) => event.preventDefault());
-  viewHost.addEventListener('pointerdown', (event) => {
-    if (!state.base || state.crop || state.busy || event.button > 2) return;
-    // Clic gauche : l'outil de l'onglet (lasso, pinceau). Espace maintenu, clic droit ou molette : déplacer.
-    if (event.button === 0 && !state.spaceDown && tools.pointerDown(event)) return;
-    event.preventDefault();
-    viewHost.setPointerCapture(event.pointerId);
+  const startPan = (event) => {
     pan = { x: event.clientX, y: event.clientY, panX: view.panX, panY: view.panY };
     viewHost.classList.add('panning');
-  });
-  viewHost.addEventListener('pointermove', (event) => {
-    if (!pan) {
-      tools.pointerMove(event);
-      return;
+    try {
+      if (event.pointerId !== undefined) viewHost.setPointerCapture(event.pointerId);
+    } catch {
+      /* sans capture, le suivi sur la fenêtre suffit */
     }
+  };
+  const movePan = (event) => {
+    if (!pan) return false;
     view.panX = pan.panX + (event.clientX - pan.x) * dpr();
     view.panY = pan.panY + (event.clientY - pan.y) * dpr();
     view.fit = false;
     clampPan();
     updateStatus();
     requestDraw();
-  });
+    return true;
+  };
   const endPan = () => {
     pan = null;
     viewHost.classList.remove('panning');
     tools.pointerUp();
   };
-  viewHost.addEventListener('pointerup', endPan);
-  viewHost.addEventListener('pointercancel', endPan);
+  const wantsPan = (event) => event.button !== 0 || state.handTool || state.spaceDown;
+
+  viewHost.addEventListener('contextmenu', (event) => event.preventDefault());
+  viewHost.addEventListener('auxclick', (event) => event.preventDefault());
+  viewHost.addEventListener('pointerdown', (event) => {
+    if (!state.base || state.crop || state.busy || event.button > 2) return;
+    if (!wantsPan(event) && tools.pointerDown(event)) return;
+    event.preventDefault();
+    startPan(event);
+  });
+  // Filet de sécurité : certaines souris ou pilotes ne déclenchent pas « pointerdown » pour le
+  // clic droit ou la molette ; l'événement souris classique prend alors le relais.
+  viewHost.addEventListener('mousedown', (event) => {
+    if (event.button === 1) event.preventDefault(); // pas de défilement automatique de Windows
+    if (pan || !state.base || state.crop || state.busy || event.button === 0 || event.button > 2) return;
+    startPan(event);
+  });
+  viewHost.addEventListener('pointermove', (event) => {
+    if (!pan) tools.pointerMove(event);
+  });
+  window.addEventListener('pointermove', movePan);
+  window.addEventListener('mousemove', (event) => {
+    // Bouton relâché hors de la fenêtre : on arrête le déplacement.
+    if (pan && event.buttons === 0) endPan();
+    else movePan(event);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'mouseup']) window.addEventListener(type, endPan);
 
   const pointerOffset = (event) => {
     const box = stage.getBoundingClientRect();
@@ -1307,6 +1334,24 @@ function setupStageInteractions() {
   window.matchMedia('(resolution: 1dppx)').addEventListener('change', resizeStage);
 }
 
+/** Outil « Déplacer » : tant qu'il est actif, le clic gauche déplace la photo (dans tous les onglets). */
+function setHandTool(on) {
+  state.handTool = Boolean(on);
+  $('#btn-hand').classList.toggle('active', state.handTool);
+  app.classList.toggle('hand-tool', state.handTool);
+  tools.layout();
+}
+
+function nudgeView(dx, dy) {
+  if (!state.base || state.crop) return;
+  view.panX += dx;
+  view.panY += dy;
+  view.fit = false;
+  clampPan();
+  updateStatus();
+  requestDraw();
+}
+
 function setBefore(on) {
   if (!state.base || state.crop || state.holdBefore === on) return;
   state.holdBefore = on;
@@ -1334,6 +1379,7 @@ function setupToolbar() {
   $('#btn-zoom-in').addEventListener('click', () => zoomAt(1.3));
   $('#btn-zoom-out').addEventListener('click', () => zoomAt(1 / 1.3));
   $('#btn-zoom-fit').addEventListener('click', () => state.base && !state.crop && fitView());
+  $('#btn-hand').addEventListener('click', () => setHandTool(!state.handTool));
   $('#btn-compare').addEventListener('click', () => {
     if (!state.base || state.crop) return;
     state.compare = !state.compare;
@@ -1385,6 +1431,14 @@ function setupToolbar() {
       zoomAt(1.3);
     } else if (key === '-') {
       zoomAt(1 / 1.3);
+    } else if (key === 'h') {
+      setHandTool(!state.handTool);
+    } else if (key.startsWith('arrow') && event.target.type !== 'range') {
+      event.preventDefault();
+      const step = (event.shiftKey ? 200 : 60) * dpr();
+      nudgeView(key === 'arrowleft' ? step : key === 'arrowright' ? -step : 0, key === 'arrowup' ? step : key === 'arrowdown' ? -step : 0);
+    } else if (key === 'escape' && state.handTool && !state.crop) {
+      setHandTool(false);
     } else if (key === '0') {
       if (state.base && !state.crop) fitView();
     } else if (key === '1') {
@@ -1514,6 +1568,6 @@ async function start() {
 }
 
 // Accès pour les tests automatisés.
-window.__atelier = { state, view, tools: () => tools, freeze, restore, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
+window.__atelier = { state, view, setHandTool, tools: () => tools, freeze, restore, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
 
 start();

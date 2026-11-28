@@ -37,7 +37,8 @@ Formats enregistrés : **JPEG, PNG, PDF, WebP, TIFF, AVIF, BMP, GIF**, avec choi
 
 Raccourcis : `Ctrl+O` ouvrir · `Ctrl+S` enregistrer · `Ctrl+Z` / `Ctrl+Y` annuler / rétablir ·
 `Ctrl+D` désélectionner · `Espace` (maintenu) voir l'original, ou déplacer la photo dans les
-onglets Sélection et Pinceau · molette pour zoomer · double-clic pour passer à 100 % ·
+onglets Sélection et Pinceau · bouton « Déplacer » (touche `H`), clic droit ou flèches du clavier
+pour déplacer la photo · molette pour zoomer · double-clic pour passer à 100 % ·
 double-clic sur un curseur pour le remettre à zéro · `Alt` + clic avec le pinceau pour prélever
 une couleur. On peut aussi glisser-déposer une photo
 dans la fenêtre ou la coller depuis le presse-papiers.

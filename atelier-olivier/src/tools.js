@@ -626,7 +626,7 @@ export function createTools(env) {
 
   function layoutCursor() {
     const cursor = $('#brush-cursor');
-    const show = state.tab === 'pinceau' && state.base && lastPointer && !settings.pipette && !state.crop;
+    const show = state.tab === 'pinceau' && state.base && lastPointer && !settings.pipette && !state.crop && !state.handTool && !state.spaceDown;
     cursor.hidden = !show;
     if (!show) return;
     const box = stage.getBoundingClientRect();

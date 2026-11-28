@@ -201,6 +201,46 @@ const stroked = await page.evaluate(() => {
 });
 check('trait de pinceau « Sépia » = filtre Sépia', stroked.every((value, i) => Math.abs(value - reference[i]) <= 1) && (await page.evaluate(() => window.__atelier.state.history.at(-1).label)).includes('Sépia'), `${stroked} / ${reference}`);
 
+// 7. Déplacer la photo en mode pinceau : clic droit, clic molette, espace, outil « Déplacer », flèches, molette.
+const viewState = () => page.evaluate(() => ({ x: Math.round(window.__atelier.view.panX), y: Math.round(window.__atelier.view.panY), zoom: window.__atelier.view.zoom, steps: window.__atelier.state.history.length }));
+const centerX = stageBox.x + stageBox.width / 2;
+const centerY = stageBox.y + stageBox.height / 2;
+const dragWith = async (button, dx, dy) => {
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down({ button });
+  await page.mouse.move(centerX + dx, centerY + dy, { steps: 4 });
+  await page.mouse.up({ button });
+};
+await page.keyboard.press('0');
+const origin = await viewState();
+await dragWith('right', 40, 20);
+const afterRight = await viewState();
+check('pinceau : clic droit + glisser déplace la photo', afterRight.x - origin.x === 40 && afterRight.y - origin.y === 20, JSON.stringify(afterRight));
+await dragWith('middle', -30, 10);
+const afterMiddle = await viewState();
+check('pinceau : clic molette + glisser déplace la photo', afterMiddle.x - afterRight.x === -30 && afterMiddle.y - afterRight.y === 10);
+await page.keyboard.down('Space');
+await dragWith('left', 25, 25);
+await page.keyboard.up('Space');
+const afterSpace = await viewState();
+check('pinceau : espace + glisser déplace la photo', afterSpace.x - afterMiddle.x === 25 && afterSpace.steps === origin.steps);
+await page.click('#btn-hand');
+await dragWith('left', -50, -15);
+const afterHand = await viewState();
+check('pinceau : outil « Déplacer »', afterHand.x - afterSpace.x === -50 && afterHand.steps === origin.steps, JSON.stringify(afterHand));
+await page.click('#btn-hand');
+await dragWith('left', 8, 0);
+const afterPaint = await viewState();
+check('pinceau : retour au pinceau après « Déplacer »', afterPaint.x === afterHand.x && afterPaint.steps === origin.steps + 1);
+await page.mouse.click(centerX, centerY, { button: 'right' });
+await page.keyboard.press('ArrowLeft');
+const afterArrow = await viewState();
+check('flèches du clavier', afterArrow.x > afterPaint.x);
+await page.mouse.move(centerX, centerY);
+await page.mouse.wheel(0, -240);
+await page.waitForTimeout(150);
+check('pinceau : la molette zoome', (await viewState()).zoom > afterArrow.zoom);
+
 if (process.platform !== 'win32') {
   // Sous Windows, cet appel ouvrirait la vraie fenêtre du scanner : on ne le teste qu'ailleurs.
   const scan = await page.evaluate(() => window.atelier.scan('twain'));
