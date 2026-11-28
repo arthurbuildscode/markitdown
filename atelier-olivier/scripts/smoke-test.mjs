@@ -142,6 +142,65 @@ const frozen = await pixels();
 check('réglages limités à la sélection', frozen.left[0] === frozen.left[1] && frozen.left[1] === frozen.left[2] && frozen.right.join() === before.right.join(), JSON.stringify(frozen));
 await page.evaluate(() => window.__atelier.tools().replaceSelection(null, 'Désélection'));
 check('désélection', await page.evaluate(() => window.__atelier.state.selection === null));
+// 6. Cohérence : un filtre posé au pinceau donne exactement le rendu du même filtre sur toute la photo.
+const coherence = await page.evaluate(async () => {
+  const atelier = window.__atelier;
+  const tools = atelier.tools();
+  const filters = atelier.PRESETS.filter((preset) => Object.keys(preset.params).length > 0);
+  const brushNames = Array.from(document.querySelectorAll('#brush-filters .brush-filter span')).map((el) => el.textContent);
+  const tabNames = Array.from(document.querySelectorAll('#preset-grid .preset-name')).map((el) => el.textContent);
+  atelier.applyParams({ ...atelier.DEFAULTS }, 'Point de départ');
+  const start = atelier.state.index;
+  const sample = () => {
+    const base = atelier.state.base;
+    const ctx = base.getContext('2d', { willReadFrequently: true });
+    return [0.2, 0.5, 0.8].flatMap((f) => Array.from(ctx.getImageData(Math.floor(base.width * f), Math.floor(base.height * f), 1, 1).data.slice(0, 3)));
+  };
+  let worst = 0;
+  for (const preset of filters) {
+    atelier.applyParams({ ...atelier.DEFAULTS, ...preset.params }, 'Filtre');
+    await atelier.freeze();
+    const whole = sample();
+    atelier.restore(start);
+    Object.assign(tools.settings, { brushMode: `filtre:${preset.id}`, opacity: 100 });
+    await tools.fillWithBrush();
+    const brushed = sample();
+    atelier.restore(start);
+    worst = Math.max(worst, ...whole.map((value, i) => Math.abs(value - brushed[i])));
+  }
+  return { worst, count: filters.length, sameList: brushNames.join('|') === tabNames.slice(1).join('|'), brushNames: brushNames.length };
+});
+check('mêmes filtres au pinceau et dans l’onglet Filtres', coherence.sameList && coherence.brushNames === coherence.count, `${coherence.brushNames} filtres`);
+check('rendu identique pinceau / photo entière', coherence.worst <= 1, `écart maximal ${coherence.worst} sur ${coherence.count} filtres`);
+
+// Même vérification avec un vrai trait de souris (rendu par zones).
+await page.evaluate(() => {
+  const atelier = window.__atelier;
+  atelier.selectTab('pinceau');
+  Object.assign(atelier.tools().settings, { brushMode: 'filtre:sepia', opacity: 100, hardness: 100, size: 60 });
+});
+const reference = await page.evaluate(async () => {
+  const atelier = window.__atelier;
+  const start = atelier.state.index;
+  const sepia = atelier.PRESETS.find((preset) => preset.id === 'sepia');
+  atelier.applyParams({ ...atelier.DEFAULTS, ...sepia.params }, 'Filtre');
+  await atelier.freeze();
+  const base = atelier.state.base;
+  const pixel = Array.from(base.getContext('2d', { willReadFrequently: true }).getImageData(base.width >> 1, base.height >> 1, 1, 1).data.slice(0, 3));
+  atelier.restore(start);
+  return pixel;
+});
+const stageBox = await page.locator('#view').boundingBox();
+await page.mouse.move(stageBox.x + stageBox.width / 2 - 6, stageBox.y + stageBox.height / 2);
+await page.mouse.down();
+await page.mouse.move(stageBox.x + stageBox.width / 2 + 6, stageBox.y + stageBox.height / 2, { steps: 4 });
+await page.mouse.up();
+const stroked = await page.evaluate(() => {
+  const base = window.__atelier.state.base;
+  return Array.from(base.getContext('2d', { willReadFrequently: true }).getImageData(base.width >> 1, base.height >> 1, 1, 1).data.slice(0, 3));
+});
+check('trait de pinceau « Sépia » = filtre Sépia', stroked.every((value, i) => Math.abs(value - reference[i]) <= 1) && (await page.evaluate(() => window.__atelier.state.history.at(-1).label)).includes('Sépia'), `${stroked} / ${reference}`);
+
 if (process.platform !== 'win32') {
   // Sous Windows, cet appel ouvrirait la vraie fenêtre du scanner : on ne le teste qu'ailleurs.
   const scan = await page.evaluate(() => window.atelier.scan('twain'));

@@ -780,3 +780,17 @@ select:focus-visible, input[type='number']:focus-visible, button:focus-visible {
   .welcome-lead { margin-bottom: 14px; }
   .histogram-wrap { display: none; }
 }
+
+/* Filtres au pinceau : mêmes vignettes que l'onglet Filtres, en plus petit */
+.mode-grid.three { grid-template-columns: repeat(3, 1fr); }
+.mode-grid.three .mode span { display: none; }
+.mode-grid.three .mode { text-align: center; padding: 10px 4px; }
+.brush-filter-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 8px; }
+.brush-filter { padding: 0; background: var(--raised); border: 1.5px solid var(--line); border-radius: 9px; overflow: hidden; text-align: left; }
+.brush-filter:hover { border-color: #5d6a36; }
+.brush-filter.active { border-color: var(--olive-strong); box-shadow: 0 0 0 1px var(--olive-strong); }
+.brush-filter canvas { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; background: #12150d; }
+.brush-filter span { display: block; padding: 4px 6px 5px; font-size: 11px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brush-filter.signature span { color: var(--gold); font-family: var(--serif); font-style: italic; font-size: 12px; }
+.brush-filter.active span { color: var(--olive-strong); }
+#pane-pinceau .field-help.tight { min-height: 0; margin: -2px 0 0; }

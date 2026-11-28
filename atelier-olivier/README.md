@@ -22,7 +22,7 @@ Pour désinstaller : Paramètres Windows → Applications → « L'Atelier d'Oli
 | **Filtres** | 13 ambiances prêtes à l'emploi, dont la signature « Huile d'olive » |
 | **Recadrer** | Recadrage libre ou au format (carré, 4:3, 3:2, 16:9, A4), redressement de l'horizon, rotations et miroirs |
 | **Sélection** | Lasso à main levée · lasso par points (un clic par point) · rectangle · ovale · ajout / retrait de zones · contour progressif · inversion · recadrage sur la zone. Une fois une zone sélectionnée, les réglages, les filtres, le pinceau et la colorisation n'agissent que sur elle |
-| **Pinceau** | Peindre · coloriser à la main (la couleur se dépose en gardant les détails) · noir et blanc · éclaircir · assombrir · raviver · adoucir · gomme (retrouve la photo d'origine) · palette de 24 couleurs, couleur sur mesure, pipette · taille, dureté et opacité · application à toute la zone sélectionnée |
+| **Pinceau** | Peindre · coloriser à la main (la couleur se dépose en gardant les détails) · gomme (retrouve la photo d'origine) · retouches locales (éclaircir, assombrir, raviver, adoucir, chacune équivalente à un curseur des Réglages) · **les 12 filtres de l'onglet Filtres, au pinceau, avec un rendu strictement identique** · palette de 24 couleurs, couleur sur mesure, pipette · taille, dureté et opacité · application à toute la zone sélectionnée |
 | **Magie** | Amélioration de la définition par IA (restauration, agrandissement ×2 et ×4) · colorisation automatique des photos noir et blanc |
 
 **Numériser** (barre du haut) : acquisition depuis un scanner, soit par son pilote **TWAIN**,

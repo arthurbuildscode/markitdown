@@ -183,7 +183,7 @@
           </div>
 
           <div class="pane" id="pane-filtres">
-            <p class="pane-intro">Un clic pour changer d’ambiance. Vous pouvez ensuite affiner dans « Réglages ».</p>
+            <p class="pane-intro">Un clic pour changer d’ambiance sur toute la photo (ou la zone sélectionnée). Pour ne l’appliquer que par endroits, les mêmes filtres sont disponibles dans l’onglet « Pinceau ».</p>
             <div class="preset-grid" id="preset-grid"></div>
           </div>
 
@@ -240,8 +240,13 @@
 
           <div class="pane" id="pane-pinceau">
             <p class="pane-intro">Peignez directement sur la photo. Si une zone est sélectionnée, le pinceau n’en déborde pas.</p>
-            <p class="field-label">Effet du pinceau</p>
-            <div class="mode-grid" id="brush-modes"></div>
+            <p class="field-label">Peindre</p>
+            <div class="mode-grid three" id="brush-tools"></div>
+            <p class="field-label">Retouches locales</p>
+            <div class="mode-grid" id="brush-retouches"></div>
+            <p class="field-label">Filtres au pinceau</p>
+            <p class="field-help tight">Les mêmes que dans l’onglet « Filtres », déposés seulement là où vous passez.</p>
+            <div class="brush-filter-grid" id="brush-filters"></div>
 
             <div id="brush-color-block">
               <p class="field-label">Couleur</p>
@@ -262,7 +267,7 @@
             <div id="brush-sliders" class="spaced"></div>
 
             <button class="ghost wide center" id="btn-brush-fill" type="button"><span>Appliquer à toute la photo</span></button>
-            <p class="field-help">« Coloriser » dépose la couleur en conservant les détails : idéal pour colorier à la main une photo noir et blanc. Chaque trait s’annule avec Ctrl+Z.</p>
+            <p class="field-help">« Coloriser » dépose la couleur en conservant les détails : idéal pour colorier à la main une photo noir et blanc. L’opacité règle la force de l’effet. Chaque trait s’annule avec Ctrl+Z.</p>
           </div>
 
           <div class="pane" id="pane-magie">

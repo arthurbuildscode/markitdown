@@ -568,7 +568,7 @@ export class Engine {
     this.maskTex = canvas ? this.texture(canvas) : null;
   }
 
-  setUniforms(params, { matrix, footprint, mode, split = -1, bypass = false, srcRect }) {
+  setUniforms(params, { matrix, footprint, mode, split = -1, bypass = false, srcRect, useMask = true }) {
     const gl = this.gl;
     const u = this.develop.uniforms;
     gl.useProgram(this.develop.program);
@@ -578,7 +578,7 @@ export class Engine {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lowTex);
     gl.uniform1i(u.uMask, 2);
-    gl.uniform1i(u.uUseMask, this.maskTex ? 1 : 0);
+    gl.uniform1i(u.uUseMask, useMask && this.maskTex ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.maskTex || this.lowTex);
     gl.activeTexture(gl.TEXTURE0);
@@ -672,12 +672,50 @@ export class Engine {
   }
 
   /**
+   * Développe un rectangle de « image » (même taille que l'image de travail) et renvoie ses pixels.
+   * Sert à l'export par tuiles et au pinceau, qui dépose ainsi exactement le rendu des filtres.
+   * useMask = false ignore la zone sélectionnée.
+   */
+  renderTile(params, image, tx, ty, tw, th, { useMask = true } = {}) {
+    this.ensureReady();
+    const gl = this.gl;
+    const W = image.width;
+    const H = image.height;
+    const px = Math.max(0, tx - TILE_PAD);
+    const py = Math.max(0, ty - TILE_PAD);
+    const pw = Math.min(W, tx + tw + TILE_PAD) - px;
+    const ph = Math.min(H, ty + th + TILE_PAD) - py;
+    const data = image.getContext('2d', { willReadFrequently: true }).getImageData(px, py, pw, ph);
+    const tex = this.texture(data.data, { width: pw, height: ph });
+    this.target('tile', tw, th);
+    this.setUniforms(params, {
+      matrix: [1, 0, 0, 0, 1, 0, tx, ty, 1],
+      footprint: 1,
+      mode: 1,
+      srcRect: [px, py, pw, ph],
+      useMask,
+    });
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const pixels = new Uint8ClampedArray(tw * th * 4);
+    gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.deleteTexture(tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (gl !== this.gl || gl.isContextLost()) throw new Error('Contexte graphique perdu');
+    return pixels;
+  }
+
+  /** Plus grand côté de tuile que la carte graphique accepte en une fois. */
+  get maxTile() {
+    return Math.min(TILE, this.maxTexture - 2 * TILE_PAD);
+  }
+
+  /**
    * Développe l'image en pleine définition, tuile par tuile, et renvoie un nouveau canvas.
    * onProgress(fraction) est appelé régulièrement ; la fonction rend la main entre les tuiles.
    */
-  async renderFull(params, onProgress) {
+  async renderFull(params, onProgress, options = {}) {
     this.ensureReady();
-    const gl = this.gl;
     const image = this.image;
     const W = image.width;
     const H = image.height;
@@ -685,8 +723,7 @@ export class Engine {
     out.width = W;
     out.height = H;
     const octx = out.getContext('2d');
-    const ictx = image.getContext('2d', { willReadFrequently: true });
-    const tile = Math.min(TILE, this.maxTexture - 2 * TILE_PAD);
+    const tile = this.maxTile;
     const total = Math.ceil(W / tile) * Math.ceil(H / tile);
     let done = 0;
 
@@ -694,32 +731,12 @@ export class Engine {
       for (let tx = 0; tx < W; tx += tile) {
         const tw = Math.min(tile, W - tx);
         const th = Math.min(tile, H - ty);
-        const px = Math.max(0, tx - TILE_PAD);
-        const py = Math.max(0, ty - TILE_PAD);
-        const pw = Math.min(W, tx + tw + TILE_PAD) - px;
-        const ph = Math.min(H, ty + th + TILE_PAD) - py;
-        const data = ictx.getImageData(px, py, pw, ph);
-        const tex = this.texture(data.data, { width: pw, height: ph });
-        this.target('tile', tw, th);
-        this.setUniforms(params, {
-          matrix: [1, 0, 0, 0, 1, 0, tx, ty, 1],
-          footprint: 1,
-          mode: 1,
-          srcRect: [px, py, pw, ph],
-        });
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        const pixels = new Uint8ClampedArray(tw * th * 4);
-        gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        gl.deleteTexture(tex);
-        if (gl !== this.gl || gl.isContextLost()) throw new Error('Contexte graphique perdu');
-        octx.putImageData(new ImageData(pixels, tw, th), tx, ty);
+        octx.putImageData(new ImageData(this.renderTile(params, image, tx, ty, tw, th, options), tw, th), tx, ty);
         done += 1;
         if (onProgress) onProgress(done / total);
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return out;
   }
 }

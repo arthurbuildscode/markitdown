@@ -541,14 +541,15 @@ function schedulePresetThumbnails() {
   clearTimeout(presetTimer);
   presetTimer = setTimeout(() => {
     if (!state.base || state.busy || !engine.isHealthy()) return;
-    document.querySelectorAll('.preset').forEach((button) => {
-      const preset = PRESETS.find((p) => p.id === button.dataset.preset);
+    // Une seule image par filtre, affichée à la fois dans l'onglet « Filtres » et dans le pinceau.
+    for (const preset of PRESETS) {
       const data = engine.renderThumbnail({ ...DEFAULTS, ...preset.params }, 260);
-      const canvas = button.querySelector('canvas');
-      canvas.width = data.width;
-      canvas.height = data.height;
-      canvas.getContext('2d').putImageData(data, 0, 0);
-    });
+      document.querySelectorAll(`[data-preset="${preset.id}"] canvas`).forEach((canvas) => {
+        canvas.width = data.width;
+        canvas.height = data.height;
+        canvas.getContext('2d').putImageData(data, 0, 0);
+      });
+    }
   }, 220);
 }
 
@@ -1467,6 +1468,6 @@ async function start() {
 }
 
 // Accès pour les tests automatisés.
-window.__atelier = { state, view, tools: () => tools, freeze, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
+window.__atelier = { state, view, tools: () => tools, freeze, restore, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
 
 start();

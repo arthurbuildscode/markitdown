@@ -1,19 +1,37 @@
 // Outils « à la main » : sélection (lasso libre, lasso par points, rectangle, ellipse)
-// et pinceau (peindre, coloriser, noir et blanc, éclaircir, assombrir, raviver, adoucir, gomme).
+// et pinceau (peindre, coloriser, gomme, retouches locales et tous les filtres de l'onglet « Filtres »).
 import { makeCanvas, context } from './codecs.js';
+import { DEFAULTS, PRESETS } from './params.js';
 
 const MASK_SIDE = 2048;
 
-export const BRUSH_MODES = [
-  { id: 'peindre', name: 'Peindre', hint: 'couleur opaque', blend: 'source-over', usesColor: true },
-  { id: 'coloriser', name: 'Coloriser', hint: 'teinte, en gardant les détails', blend: 'color', usesColor: true },
-  { id: 'nb', name: 'Noir et blanc', hint: 'retire la couleur', blend: 'color', fill: '#808080' },
-  { id: 'eclaircir', name: 'Éclaircir', hint: 'plus de lumière', blend: 'soft-light', fill: '#ffffff' },
-  { id: 'assombrir', name: 'Assombrir', hint: 'moins de lumière', blend: 'soft-light', fill: '#000000' },
-  { id: 'raviver', name: 'Raviver', hint: 'couleurs plus vives', blend: 'saturation', fill: '#ff0000' },
-  { id: 'adoucir', name: 'Adoucir', hint: 'flou léger', blend: 'source-over', source: 'blur' },
-  { id: 'gomme', name: 'Gomme', hint: 'retrouve la photo d’origine', blend: 'source-over', source: 'reference' },
+// Outils de peinture : propres au pinceau.
+const PAINT_MODES = [
+  { id: 'peindre', group: 'outil', name: 'Peindre', hint: 'couleur opaque', blend: 'source-over', usesColor: true },
+  { id: 'coloriser', group: 'outil', name: 'Coloriser', hint: 'teinte, en gardant les détails', blend: 'color', usesColor: true },
+  { id: 'gomme', group: 'outil', name: 'Gomme', hint: 'retrouve la photo d’origine', blend: 'source-over', source: 'reference' },
 ];
+
+// Retouches locales : chacune correspond exactement à un curseur de l'onglet « Réglages ».
+const RETOUCH_MODES = [
+  { id: 'eclaircir', name: 'Éclaircir', hint: 'comme Exposition +30', params: { exposure: 0.3 } },
+  { id: 'assombrir', name: 'Assombrir', hint: 'comme Exposition −30', params: { exposure: -0.3 } },
+  { id: 'raviver', name: 'Raviver', hint: 'comme Vibrance +60', params: { vibrance: 0.6 } },
+  { id: 'adoucir', name: 'Adoucir', hint: 'comme Netteté −100', params: { sharpen: -1 } },
+].map((mode) => ({ ...mode, group: 'retouche', blend: 'source-over' }));
+
+// Filtres : la liste, les noms et le rendu sont ceux de l'onglet « Filtres » (même source, même moteur).
+const FILTER_MODES = PRESETS.filter((preset) => Object.keys(preset.params).length > 0).map((preset) => ({
+  id: `filtre:${preset.id}`,
+  group: 'filtre',
+  preset: preset.id,
+  name: preset.name,
+  signature: Boolean(preset.signature),
+  params: preset.params,
+  blend: 'source-over',
+}));
+
+export const BRUSH_MODES = [...PAINT_MODES, ...RETOUCH_MODES, ...FILTER_MODES];
 
 export const PALETTE = [
   '#f6d7c3', '#e8b796', '#c98a63', '#8d5a3b', '#b3423a', '#d9534f', '#e08a3c', '#e3c04b',
@@ -43,6 +61,7 @@ export function createTools(env) {
   };
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('atelier-outils') || '{}'), { pipette: false });
+    if (settings.brushMode === 'nb') settings.brushMode = 'filtre:nb'; // ancien nom (version 1.1)
   } catch {
     /* préférences illisibles : valeurs par défaut */
   }
@@ -417,6 +436,20 @@ export function createTools(env) {
   /** Recompose une zone : photo d'avant le trait + « peinture » limitée au trait et à la sélection. */
   function compose(current, rect) {
     const { x, y, w, h } = rect;
+    const limit = env.engine().maxTile;
+    if (current.mode.params && !current.filtered && (w > limit || h > limit)) {
+      // Zone plus grande qu'une tuile du moteur : on la traite en deux moitiés.
+      if (w >= h) {
+        const half = Math.ceil(w / 2);
+        compose(current, { x, y, w: half, h });
+        compose(current, { x: x + half, y, w: w - half, h });
+      } else {
+        const half = Math.ceil(h / 2);
+        compose(current, { x, y, w, h: half });
+        compose(current, { x, y: y + half, w, h: h - half });
+      }
+      return;
+    }
     if (scratch.width < w || scratch.height < h) {
       scratch.width = Math.max(scratch.width, w);
       scratch.height = Math.max(scratch.height, h);
@@ -429,11 +462,14 @@ export function createTools(env) {
     const mode = current.mode;
     if (mode.source === 'reference') {
       sctx.drawImage(state.reference, x, y, w, h, 0, 0, w, h);
-    } else if (mode.source === 'blur') {
-      const radius = Math.min(40, Math.max(1.5, current.diameter * 0.12));
-      sctx.filter = `blur(${radius}px)`;
-      sctx.drawImage(current.snapshot, x, y, w, h, 0, 0, w, h);
-      sctx.filter = 'none';
+    } else if (mode.params) {
+      // Filtre ou retouche : on dépose le rendu du moteur, identique à celui appliqué à toute la photo.
+      if (current.filtered) {
+        sctx.drawImage(current.filtered, x, y, w, h, 0, 0, w, h);
+      } else {
+        const pixels = env.engine().renderTile({ ...DEFAULTS, ...mode.params }, current.snapshot, x, y, w, h, { useMask: false });
+        sctx.putImageData(new ImageData(pixels, w, h), 0, 0);
+      }
     } else {
       sctx.fillStyle = mode.fill || current.color;
       sctx.fillRect(0, 0, w, h);
@@ -506,7 +542,7 @@ export function createTools(env) {
       const t = current.touched;
       context(strokeCanvas).clearRect(t.x0, t.y0, t.x1 - t.x0, t.y1 - t.y0);
       env.engine().refreshLow();
-      env.commit(current.mode.name);
+      env.commit(current.mode.group === 'filtre' ? `Filtre ${current.mode.name} au pinceau` : current.mode.name);
       env.afterPixels();
     } else {
       state.base = current.snapshot;
@@ -563,7 +599,19 @@ export function createTools(env) {
   async function fillWithBrush() {
     if (!state.base || state.busy || stroke) return;
     if (!(await ensurePaintable()) && !env.isNeutral(state.params)) return;
+    const mode = brushMode();
+    let filtered = null;
+    if (mode.params) {
+      // Le filtre est d'abord calculé sur toute la photo, exactement comme dans l'onglet « Filtres ».
+      state.busy = true;
+      try {
+        filtered = await env.engine().renderFull({ ...DEFAULTS, ...mode.params }, undefined, { useMask: false });
+      } finally {
+        state.busy = false;
+      }
+    }
     const current = beginStroke();
+    current.filtered = filtered;
     const { width, height } = state.base;
     const ctx = context(strokeCanvas);
     ctx.fillStyle = '#ffffff';
@@ -571,7 +619,7 @@ export function createTools(env) {
     compose(current, { x: 0, y: 0, w: width, h: height });
     ctx.clearRect(0, 0, width, height);
     env.engine().setImage(current.work);
-    env.commit(`${current.mode.name} (zone entière)`);
+    env.commit(`${mode.group === 'filtre' ? `Filtre ${mode.name}` : mode.name} (${state.selection ? 'zone sélectionnée' : 'photo entière'})`);
     env.afterPixels();
     env.requestDraw();
   }
@@ -597,7 +645,7 @@ export function createTools(env) {
 
   function refreshBrushUi() {
     const mode = brushMode();
-    document.querySelectorAll('#brush-modes .mode').forEach((button) => button.classList.toggle('active', button.dataset.mode === mode.id));
+    document.querySelectorAll('#pane-pinceau [data-mode]').forEach((button) => button.classList.toggle('active', button.dataset.mode === mode.id));
     document.querySelectorAll('#brush-palette .swatch').forEach((swatch) => swatch.classList.toggle('active', swatch.dataset.color === settings.color));
     $('#brush-color').value = settings.color;
     $('#brush-current').style.setProperty('--swatch', settings.color);
@@ -656,8 +704,12 @@ export function createTools(env) {
       replaceSelection(combine([[0, 0], [width, 0], [width, height], [0, height]], 'new'), 'Tout sélectionner');
     });
 
-    const modes = $('#brush-modes');
-    for (const mode of BRUSH_MODES) {
+    const chooseMode = (mode) => () => {
+      settings.brushMode = mode.id;
+      persist();
+      refreshBrushUi();
+    };
+    for (const mode of BRUSH_MODES.filter((entry) => entry.group !== 'filtre')) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'mode';
@@ -665,12 +717,22 @@ export function createTools(env) {
       button.innerHTML = '<strong></strong><span></span>';
       button.querySelector('strong').textContent = mode.name;
       button.querySelector('span').textContent = mode.hint;
-      button.addEventListener('click', () => {
-        settings.brushMode = mode.id;
-        persist();
-        refreshBrushUi();
-      });
-      modes.append(button);
+      button.title = `${mode.name} — ${mode.hint}`;
+      button.addEventListener('click', chooseMode(mode));
+      $(mode.group === 'outil' ? '#brush-tools' : '#brush-retouches').append(button);
+    }
+    // Mêmes vignettes que l'onglet « Filtres » : elles sont dessinées par la même routine.
+    for (const mode of FILTER_MODES) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'brush-filter' + (mode.signature ? ' signature' : '');
+      button.dataset.mode = mode.id;
+      button.dataset.preset = mode.preset;
+      button.title = `Peindre le filtre « ${mode.name} »`;
+      button.innerHTML = '<canvas width="3" height="2"></canvas><span></span>';
+      button.querySelector('span').textContent = mode.name;
+      button.addEventListener('click', chooseMode(mode));
+      $('#brush-filters').append(button);
     }
     const palette = $('#brush-palette');
     for (const color of PALETTE) {
