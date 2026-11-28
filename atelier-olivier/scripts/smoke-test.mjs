@@ -236,18 +236,26 @@ await page.mouse.wheel(0, -240);
 await page.waitForTimeout(150);
 check('pinceau : la molette zoome', (await viewState()).zoom > afterArrow.zoom);
 
-// 8. Le guide : chaque chapitre s'affiche et chacune de ses vidéos se charge et se lit.
+// 8. Le guide : sommaire, chapitres, vidéos, recherche par le sens.
 const guideReport = await page.evaluate(async () => {
   const guide = window.__atelier.guide();
-  const chapters = Array.from(document.querySelectorAll('#guide-chapters .guide-chapter')).map((button) => button.dataset.chapter);
+  guide.open();
+  const contents = {
+    title: document.querySelector('#guide-content h2').textContent,
+    chapters: document.querySelectorAll('#guide-content .guide-toc').length,
+    articles: document.querySelectorAll('#guide-content .guide-toc-link').length,
+  };
+  const chapters = Array.from(document.querySelectorAll('#guide-chapters .guide-chapter:not(.home)')).map((button) => button.dataset.chapter);
   const problems = [];
-  let videos = 0;
+  const files = new Set();
+  let articles = 0;
   for (const chapter of chapters) {
     guide.open(chapter);
     if (!document.querySelector('#guide-content h2')) problems.push(`${chapter} : page vide`);
+    articles += document.querySelectorAll('#guide-content .guide-article').length;
     for (const video of document.querySelectorAll('#guide-content video')) {
-      videos += 1;
       const name = video.getAttribute('src');
+      files.add(name);
       await new Promise((resolve) => {
         if (video.readyState >= 2) return resolve();
         video.addEventListener('loadeddata', resolve, { once: true });
@@ -269,15 +277,40 @@ const guideReport = await page.evaluate(async () => {
   const playing = first.currentTime > 0.2;
   guide.open('reglages');
   const byTab = document.querySelector('#guide-content h2').textContent;
+  // Lien direct vers un article
+  guide.open('pinceau/gomme');
+  const scrolled = document.querySelector('#guide-content').scrollTop > 100 && document.querySelector('#article-gomme').classList.contains('found');
   guide.close();
-  return { chapters: chapters.length, videos, problems, playing, byTab, closed: !document.querySelector('#guide-dialog').open };
+  return { contents, chapters: chapters.length, articles, videos: files.size, problems, playing, byTab, scrolled, closed: !document.querySelector('#guide-dialog').open };
 });
-check('guide : chapitres et vidéos', guideReport.problems.length === 0 && guideReport.chapters === 11 && guideReport.videos === 12, `${guideReport.chapters} chapitres, ${guideReport.videos} vidéos ${guideReport.problems.join(' ; ')}`);
+check('guide : sommaire', guideReport.contents.title === 'Sommaire' && guideReport.contents.chapters === guideReport.chapters && guideReport.contents.articles === guideReport.articles, `${guideReport.contents.chapters} chapitres, ${guideReport.contents.articles} articles`);
+check('guide : chapitres et vidéos', guideReport.problems.length === 0 && guideReport.chapters === 14 && guideReport.videos === 12, `${guideReport.chapters} chapitres, ${guideReport.articles} articles, ${guideReport.videos} vidéos ${guideReport.problems.join(' ; ')}`);
 check('guide : lecture d’une vidéo', guideReport.playing);
-check('guide : ouverture depuis un onglet, fermeture', guideReport.byTab === 'Réglages' && guideReport.closed, guideReport.byTab);
+check('guide : ouverture depuis un onglet, lien vers un article, fermeture', guideReport.byTab === 'Réglages' && guideReport.scrolled && guideReport.closed, guideReport.byTab);
+
+// Recherche : on tape une question avec ses mots, le bon article doit sortir en tête.
 await page.keyboard.press('F1');
 check('guide : touche F1', await page.evaluate(() => document.querySelector('#guide-dialog').open));
-await page.keyboard.press('F1');
+await page.waitForFunction(() => window.__atelier.guide().search('courriel').length > 0, null, { timeout: 10000 }).catch(() => {});
+const questions = [
+  ['ma photo est trop foncée', 'lumiere'],
+  ['envoyer la photo par courriel', 'qualite-taille'],
+  ['l’horizon est de travers', 'redresser'],
+  ['recardrer', 'recadrer-photo'],
+  ['bouger l’image quand je peins', 'deplacer-photo'],
+];
+for (const [question, expected] of questions) {
+  await page.fill('#guide-search', question);
+  await page.waitForTimeout(350);
+  const top = await page.evaluate(() => (document.querySelector('#guide-content .guide-result') || { dataset: {} }).dataset.go || '');
+  check(`recherche « ${question} »`, top.endsWith('/' + expected), top);
+}
+await page.keyboard.press('Enter');
+check('recherche : Entrée ouvre le premier article', await page.evaluate(() => Boolean(document.querySelector('#article-deplacer-photo.found'))));
+await page.fill('#guide-search', 'xyzzy');
+await page.waitForTimeout(350);
+check('recherche : question sans réponse', (await page.evaluate(() => document.querySelector('#guide-content h2').textContent)).startsWith('Aucun article'));
+await page.evaluate(() => window.__atelier.guide().close());
 
 if (process.platform !== 'win32') {
   // Sous Windows, cet appel ouvrirait la vraie fenêtre du scanner : on ne le teste qu'ailleurs.

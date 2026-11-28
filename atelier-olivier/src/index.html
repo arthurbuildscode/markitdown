@@ -357,6 +357,10 @@
           <img src="assets/logo.svg" alt="" width="38" height="38">
           <div><h2>Le guide de l’atelier</h2><p>Pas à pas, en images</p></div>
         </div>
+        <label class="guide-search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" id="guide-search" placeholder="Posez votre question…" autocomplete="off" spellcheck="false" aria-label="Rechercher dans le guide">
+        </label>
         <nav id="guide-chapters" aria-label="Chapitres du guide"></nav>
         <button class="primary" id="guide-close" type="button">Retour à l’atelier</button>
       </aside>
@@ -391,7 +395,7 @@
       <p class="about-version" id="about-version"></p>
       <p class="about-display"><span id="about-display"></span> <button class="link" id="btn-display-hardware" type="button" hidden>Réessayer avec la carte graphique</button></p>
       <p class="about-dedication">Imaginé et assemblé tout spécialement pour <strong>Olivier DENISE</strong>.<br>Que chaque photo y trouve sa plus belle lumière.</p>
-      <p class="about-credits">Construit avec des briques libres : Electron, ONNX Runtime, Real-ESRGAN (X. Wang et al.), Colorization (R. Zhang et al.), pdf-lib, UTIF, gifenc, libheif, libavif, polices Fraunces et Inter.</p>
+      <p class="about-credits">Construit avec des briques libres : Electron, ONNX Runtime, Real-ESRGAN (X. Wang et al.), Colorization (R. Zhang et al.), pdf-lib, UTIF, gifenc, libheif, libavif, polices Fraunces et Inter, vecteurs de mots spaCy (recherche du guide).</p>
       <div class="dialog-actions center">
         <button class="primary" value="ok" type="submit">Retour à l’atelier</button>
       </div>

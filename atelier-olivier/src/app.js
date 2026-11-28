@@ -483,7 +483,7 @@ async function openBytes(bytes, name, filePath = null) {
     try {
       if (!localStorage.getItem('atelier-guide-signale')) {
         localStorage.setItem('atelier-guide-signale', '1');
-        toast('Besoin d’un coup de main ? Le guide illustré est en haut à droite (touche F1).', { action: 'Ouvrir le guide', onAction: () => guide.open('demarrer') });
+        toast('Besoin d’un coup de main ? Le guide illustré est en haut à droite (touche F1).', { action: 'Ouvrir le guide', onAction: () => guide.open('decouvrir') });
       }
     } catch {
       /* stockage indisponible : pas de rappel */
@@ -1394,13 +1394,13 @@ function setupToolbar() {
 
   // Le guide : bouton de la barre, lien de l'accueil, lien de chaque onglet et touche F1.
   $('#btn-guide').addEventListener('click', () => guide.open());
-  $('#btn-welcome-guide').addEventListener('click', () => guide.open('demarrer'));
+  $('#btn-welcome-guide').addEventListener('click', () => guide.open('decouvrir'));
   $('#btn-tab-guide').addEventListener('click', () => guide.open(state.tab));
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'F1') return;
     event.preventDefault();
     if (guide.isOpen()) guide.close();
-    else if (!document.querySelector('dialog[open]')) guide.open(state.base ? state.tab : 'demarrer');
+    else if (!document.querySelector('dialog[open]')) guide.open(state.base ? state.tab : undefined);
   });
 
   window.addEventListener('keydown', (event) => {

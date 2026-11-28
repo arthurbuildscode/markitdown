@@ -29,9 +29,12 @@ Pour désinstaller : Paramètres Windows → Applications → « L'Atelier d'Oli
 | **Pinceau** | Peindre · coloriser à la main (la couleur se dépose en gardant les détails) · gomme (retrouve la photo d'origine) · retouches locales (éclaircir, assombrir, raviver, adoucir, chacune équivalente à un curseur des Réglages) · **les 12 filtres de l'onglet Filtres, au pinceau, avec un rendu strictement identique** · palette de 24 couleurs, couleur sur mesure, pipette · taille, dureté et opacité · application à toute la zone sélectionnée |
 | **Magie** | Amélioration de la définition par IA (restauration, agrandissement ×2 et ×4) · colorisation automatique des photos noir et blanc |
 
-**Guide** (barre du haut, ou touche `F1`) : un mode d'emploi illustré intégré à l'atelier, en
-11 chapitres, avec 12 courtes vidéos de démonstration et des pictogrammes animés pour les gestes
-de souris et de clavier. Chaque onglet a aussi un lien « Comment utiliser cet onglet ».
+**Guide** (barre du haut, ou touche `F1`) : le mode d'emploi illustré de tout le logiciel, intégré
+à l'atelier. Un **sommaire** (14 chapitres, 64 articles), 12 courtes vidéos de démonstration, des
+pictogrammes animés pour les gestes de souris et de clavier, et une **recherche par le sens** : on
+pose sa question avec ses mots (« ma photo est trop foncée », « envoyer par courriel »…) et le bon
+article sort, même avec un synonyme ou une faute de frappe. Chaque onglet a aussi un lien
+« Comment utiliser cet onglet ».
 
 **Numériser** (barre du haut) : acquisition depuis un scanner, soit par son pilote **TWAIN**,
 soit par la fenêtre de numérisation de Windows (WIA).
@@ -74,9 +77,12 @@ Organisation du code :
 - `src/params.js` — réglages, filtres et amélioration automatique ;
 - `src/codecs.js`, `src/codec-worker.js` — lecture et écriture des formats d'image ;
 - `src/tools.js` — sélection (lassos) et pinceau ;
-- `src/guide.js` — le guide intégré ; ses vidéos (`src/assets/guide/`) sont réenregistrées par
+- `src/guide.js`, `src/guide-content.js` — le guide intégré (interface et textes) ; ses vidéos
+  (`src/assets/guide/`) sont réenregistrées par
   `xvfb-run -a -s "-screen 0 1200x800x24" node scripts/record-guide.mjs` (il faut `ffmpeg`) ;
-- `native/twain-scan.c` — petit programme d'acquisition TWAIN (compilé dans `bin/twain-scan.exe`) ;
+- `src/guide-search.js` — la recherche du guide : racines des mots, thésaurus du métier, mots
+  voisins (`src/guide-voisins.json`, recalculé par `scripts/build_guide_neighbours.py`), tolérance
+  aux fautes de frappe ; `node scripts/guide-search-test.mjs` en mesure la qualité ;
 - `src/ai.js`, `src/ai-worker.js` — super-résolution et colorisation (ONNX Runtime Web) ;
 - `src/app.js`, `src/index.html`, `src/styles.css` — interface.
 
@@ -97,4 +103,5 @@ tasse de café et fusée (CC0).
 | [gifenc](https://github.com/mattdesl/gifenc) | écriture GIF | MIT |
 | [libheif-js](https://github.com/catdad-experiments/libheif-js) | lecture HEIC/HEIF | LGPL-3.0 |
 | [jSquash AVIF](https://github.com/jamsinclair/jSquash) (libavif) | écriture AVIF | Apache-2.0 |
+| Vecteurs de mots de [spaCy `fr_core_news_lg`](https://spacy.io/models/fr) | voisinages de mots pour la recherche du guide (seule la table dérivée `guide-voisins.json` est embarquée) | LGPL-LR |
 | [Fraunces](https://github.com/undercasetype/Fraunces), [Inter](https://rsms.me/inter/) | typographies | SIL OFL 1.1 |
