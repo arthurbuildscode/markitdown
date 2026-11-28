@@ -86,6 +86,7 @@
             <circle id="lasso-start" class="lasso-start" r="5" style="display:none"/>
           </g>
         </svg>
+        <canvas class="selection-raster" id="selection-raster" aria-hidden="true"></canvas>
         <div class="brush-cursor" id="brush-cursor" hidden></div>
         <div class="selection-chip" id="selection-chip" hidden>
           <span>Zone sélectionnée : réglages et pinceau n’agissent que sur elle</span>
@@ -221,13 +222,22 @@
           <div class="pane" id="pane-selection">
             <p class="pane-intro">Entourez une zone de la photo. Ensuite, les réglages, les filtres, le pinceau et la colorisation n’agissent que sur cette zone.</p>
             <p class="field-label">Outil</p>
-            <div class="button-grid four" id="selection-tools">
+            <div class="button-grid three" id="selection-tools">
               <button class="ghost tall" data-tool="lasso" type="button" title="Lasso à main levée"><svg viewBox="0 0 24 24"><path d="M12 4c5 0 9 2.500 9 6s-4 6-9 6-9-2.500-9-6 4-6 9-6z"/><path d="M7 15c-1.500 1-1.500 3 .5 3s2 2 0 3"/></svg><span>Lasso</span></button>
               <button class="ghost tall" data-tool="polygone" type="button" title="Lasso par points : un clic par point"><svg viewBox="0 0 24 24"><path d="M5 6l9-2 6 7-4 9-10-2z"/><circle cx="5" cy="6" r="1.300"/><circle cx="14" cy="4" r="1.300"/><circle cx="20" cy="11" r="1.300"/><circle cx="16" cy="20" r="1.300"/><circle cx="6" cy="18" r="1.300"/></svg><span>Par points</span></button>
+              <button class="ghost tall" data-tool="baguette" type="button" title="Baguette magique : un clic sélectionne toute la zone de couleur proche"><svg viewBox="0 0 24 24"><path d="m4 20 10-10M13.500 8.500l2 2M16 3l.8 1.900L18.700 5.700 16.800 6.500 16 8.400l-.8-1.900L13.300 5.700l1.900-.8zM20 11l.5 1.200 1.200.5-1.200.5L20 14.400l-.5-1.200-1.200-.5 1.200-.5zM8 4l.5 1.200L9.700 5.700 8.500 6.200 8 7.400 7.500 6.200 6.300 5.700l1.200-.5z"/></svg><span>Baguette</span></button>
               <button class="ghost tall" data-tool="rectangle" type="button" title="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1" stroke-dasharray="3 2.500"/></svg><span>Rectangle</span></button>
               <button class="ghost tall" data-tool="ellipse" type="button" title="Ovale"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.500" ry="6.500" stroke-dasharray="3 2.500"/></svg><span>Ovale</span></button>
             </div>
             <p class="field-help tight" id="selection-hint"></p>
+            <div id="wand-options" hidden>
+              <div id="wand-tolerance"></div>
+              <label class="switch-row compact" title="Décoché : toutes les zones de cette couleur dans la photo, même séparées">
+                <span>Seulement la zone d’un seul tenant</span>
+                <input type="checkbox" id="wand-contiguous" checked>
+                <span class="switch"></span>
+              </label>
+            </div>
 
             <p class="field-label">Chaque nouveau tracé…</p>
             <div class="chips" id="selection-modes">
@@ -250,7 +260,7 @@
           <div class="pane" id="pane-pinceau">
             <p class="pane-intro">Peignez directement sur la photo. Si une zone est sélectionnée, le pinceau n’en déborde pas.</p>
             <p class="field-label">Peindre</p>
-            <div class="mode-grid three" id="brush-tools"></div>
+            <div class="mode-grid" id="brush-tools"></div>
             <p class="field-label">Retouches locales</p>
             <div class="mode-grid" id="brush-retouches"></div>
             <p class="field-label">Filtres au pinceau</p>
@@ -271,6 +281,29 @@
                 </button>
               </div>
               <div class="palette" id="brush-palette"></div>
+              <div id="gradient-options" hidden>
+                <p class="field-label">Dégradé : de la couleur ci-dessus vers…</p>
+                <div class="color-row">
+                  <label class="ghost color-pick" id="gradient-end-label" title="Couleur d’arrivée du dégradé">
+                    <input type="color" id="gradient-end" value="#f2e2a0">
+                    <span>Couleur d’arrivée…</span>
+                  </label>
+                  <label class="check-chip" title="Le dégradé s’efface progressivement et laisse voir la photo">
+                    <input type="checkbox" id="gradient-transparent"><span>Transparent</span>
+                  </label>
+                </div>
+                <div class="gradient-preview" id="gradient-preview"></div>
+                <div class="chips" id="gradient-shapes">
+                  <button class="chip" data-shape="lineaire" type="button">En ligne droite</button>
+                  <button class="chip" data-shape="radial" type="button">En cercle</button>
+                </div>
+                <label class="switch-row compact" title="Le dégradé teinte la photo sans la recouvrir">
+                  <span>Garder les détails de la photo</span>
+                  <input type="checkbox" id="gradient-keep">
+                  <span class="switch"></span>
+                </label>
+                <p class="field-help tight">Faites glisser sur la photo, du départ à l’arrivée du dégradé. Il remplit la zone sélectionnée, ou toute la photo.</p>
+              </div>
             </div>
 
             <div id="brush-sliders" class="spaced"></div>

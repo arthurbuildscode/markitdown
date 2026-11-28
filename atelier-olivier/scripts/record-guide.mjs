@@ -414,6 +414,29 @@ const SCENES = {
     await clip.wait(1100);
   },
 
+  async baguette(clip) {
+    await fresh('fusee.jpg', 'selection');
+    await clip.clickOn('[data-tool="baguette"]', { after: 400 });
+    const [[skyX, skyY]] = await onPhoto([[90, 70]]);
+    await clip.label('Baguette : un clic sur le ciel');
+    await clip.click(skyX, skyY, { ms: 700, after: 1300 });
+    await clip.label('Tolérance : la zone s’ajuste en direct');
+    await clip.slide('#wand-tolerance input', 7, 900);
+    await clip.wait(600);
+    await clip.slide('#wand-tolerance input', 25, 900);
+    await clip.wait(700);
+    clip.markPoster();
+    await clip.label('');
+    await clip.clickOn('[data-tab="pinceau"]', { after: 400 });
+    await clip.clickOn('[data-mode="degrade"]', { after: 400 });
+    await clip.clickOn('#brush-palette .swatch:nth-child(15)', { after: 400 });
+    await clip.label('Dégradé : faites glisser du départ à l’arrivée');
+    await clip.drag(await onPhoto([[330, 20], [330, 200], [330, 390]]), { ms: 800, approach: 700 });
+    await clip.wait(900);
+    await clip.label('Seule la zone sélectionnée est remplie');
+    await clip.wait(1700);
+  },
+
   async 'pinceau-filtres'(clip) {
     await fresh('cafe.jpg', 'pinceau');
     await clip.slide('#brush-sliders .slider:nth-child(1) input', 62, 700);

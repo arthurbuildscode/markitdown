@@ -57,6 +57,10 @@ const CASES = [
   ['supprimer le filtre', ['appliquer-filtre']],
   ['assombrir les coins', ['effets']],
   ['désinstaller', ['installation']],
+  ['sélectionner tout le ciel en un clic', ['baguette']],
+  ['régler la sensibilité de la sélection', ['baguette']],
+  ['faire un dégradé de couleur dans le fond', ['degrade']],
+  ['mettre un ciel bleu progressif', ['degrade', 'baguette']],
 ];
 
 let failures = 0;

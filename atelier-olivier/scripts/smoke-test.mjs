@@ -142,6 +142,26 @@ const frozen = await pixels();
 check('réglages limités à la sélection', frozen.left[0] === frozen.left[1] && frozen.left[1] === frozen.left[2] && frozen.right.join() === before.right.join(), JSON.stringify(frozen));
 await page.evaluate(() => window.__atelier.tools().replaceSelection(null, 'Désélection'));
 check('désélection', await page.evaluate(() => window.__atelier.state.selection === null));
+// 5 bis. Baguette magique et dégradé : la moitié gauche est unie, un clic doit la prendre en entier.
+const wand = await page.evaluate(async () => {
+  const atelier = window.__atelier;
+  const tools = atelier.tools();
+  const base = () => atelier.state.base;
+  const at = (x, y) => Array.from(base().getContext('2d', { willReadFrequently: true }).getImageData(x, y, 1, 1).data.slice(0, 3));
+  const right = at(base().width - 20, 200);
+  Object.assign(tools.settings, { tolerance: 30, contiguous: true });
+  await tools.wandClick([20, 20], 'new');
+  const bounds = tools.selectionBounds();
+  const raster = atelier.state.selection.raster;
+  Object.assign(tools.settings, { brushMode: 'degrade', color: '#ff0000', gradientEnd: '#0000ff', gradientTransparent: false, gradientShape: 'lineaire', gradientKeep: false, opacity: 100 });
+  await tools.applyGradient([0, 0], [0, base().height]);
+  const result = { bounds, raster, width: base().width, height: base().height, top: at(20, 12), bottom: at(20, base().height - 12), rightBefore: right, rightAfter: at(base().width - 20, 200), label: atelier.state.history.at(-1).label };
+  await tools.replaceSelection(null, 'Désélection');
+  return result;
+});
+check('baguette magique : zone unie sélectionnée d’un clic', wand.raster && wand.bounds && wand.bounds.x <= 1 && wand.bounds.y <= 1 && Math.abs(wand.bounds.w - wand.width / 2) <= 4 && Math.abs(wand.bounds.h - wand.height) <= 2, JSON.stringify(wand.bounds));
+check('dégradé limité à la zone', wand.top[0] > 220 && wand.top[2] < 40 && wand.bottom[2] > 220 && wand.bottom[0] < 40 && wand.rightAfter.join() === wand.rightBefore.join() && wand.label.startsWith('Dégradé'), JSON.stringify([wand.top, wand.bottom, wand.rightAfter]));
+
 // 6. Cohérence : un filtre posé au pinceau donne exactement le rendu du même filtre sur toute la photo.
 const coherence = await page.evaluate(async () => {
   const atelier = window.__atelier;
@@ -284,7 +304,7 @@ const guideReport = await page.evaluate(async () => {
   return { contents, chapters: chapters.length, articles, videos: files.size, problems, playing, byTab, scrolled, closed: !document.querySelector('#guide-dialog').open };
 });
 check('guide : sommaire', guideReport.contents.title === 'Sommaire' && guideReport.contents.chapters === guideReport.chapters && guideReport.contents.articles === guideReport.articles, `${guideReport.contents.chapters} chapitres, ${guideReport.contents.articles} articles`);
-check('guide : chapitres et vidéos', guideReport.problems.length === 0 && guideReport.chapters === 14 && guideReport.videos === 12, `${guideReport.chapters} chapitres, ${guideReport.articles} articles, ${guideReport.videos} vidéos ${guideReport.problems.join(' ; ')}`);
+check('guide : chapitres et vidéos', guideReport.problems.length === 0 && guideReport.chapters === 14 && guideReport.videos === 13, `${guideReport.chapters} chapitres, ${guideReport.articles} articles, ${guideReport.videos} vidéos ${guideReport.problems.join(' ; ')}`);
 check('guide : lecture d’une vidéo', guideReport.playing);
 check('guide : ouverture depuis un onglet, lien vers un article, fermeture', guideReport.byTab === 'Réglages' && guideReport.scrolled && guideReport.closed, guideReport.byTab);
 

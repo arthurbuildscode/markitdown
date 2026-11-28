@@ -406,6 +406,23 @@ export const CHAPTERS = [
         tips: [{ keys: [['Retour arrière'], ['Échap']], title: 'Corriger', text: `${k('Retour arrière')} efface le dernier point, ${k('Échap')} abandonne le tracé.` }],
       },
       {
+        id: 'baguette',
+        title: 'La baguette magique',
+        video: { file: 'baguette', caption: 'Un clic sur le ciel, réglage de la tolérance, puis un dégradé dans la zone.' },
+        ask: ['sélectionner une couleur', 'sélectionner tout le ciel d’un clic', 'sélection automatique', 'zone de même couleur', 'tolérance', 'sensibilité de la sélection', 'sélectionner un fond uni', 'comme dans photofiltre', 'la baguette prend trop', 'la baguette ne prend pas assez'],
+        steps: [
+          'Onglet <strong>Sélection</strong>, outil <strong>Baguette</strong>.',
+          '<strong>Cliquez</strong> sur la photo, dans la zone à sélectionner (un ciel, un mur, un vêtement) : l’atelier sélectionne tout ce qui a une couleur proche de l’endroit cliqué, en suivant les dégradés naturels (un ciel plus clair vers l’horizon).',
+          'Ajustez la <strong>Tolérance</strong> : la zone grandit ou rétrécit sous vos yeux, sans avoir à recliquer.',
+          'Appliquez ensuite un réglage, un filtre, un coup de pinceau ou un dégradé : seule la zone change.',
+        ],
+        table: [
+          ['Tolérance', 'Faible : seules les couleurs presque identiques sont prises. Forte : la zone s’étend à des couleurs plus éloignées. Autour de 25 pour commencer.'],
+          ['Seulement la zone d’un seul tenant', 'Coché : la sélection s’arrête aux frontières de la zone cliquée. Décoché : toutes les zones de cette couleur dans la photo, même séparées (le ciel entre les branches d’un arbre, par exemple).'],
+        ],
+        note: 'Il reste des trous ou des morceaux en trop ? Choisissez « s’ajoute » ou « se retranche », puis recliquez avec la baguette ou entourez au lasso. Le Contour progressif adoucit ensuite le bord.',
+      },
+      {
         id: 'rectangle-ovale',
         title: 'Rectangle et ovale',
         ask: ['sélection rectangulaire', 'sélection ronde', 'cercle', 'ellipse', 'sélectionner un visage', 'forme simple'],
@@ -494,6 +511,25 @@ export const CHAPTERS = [
         video: { file: 'pinceau-filtres', caption: 'Le filtre « Noir et blanc » au pinceau, puis la Gomme pour retrouver la couleur.' },
         ask: ['filtre seulement là où je passe', 'noir et blanc partiel', 'sépia sur une partie', 'mêmes filtres que l’onglet filtres', 'effet localisé au pinceau'],
         text: 'Sous <strong>Filtres au pinceau</strong>, vous retrouvez les douze filtres de l’onglet Filtres, avec exactement le même rendu : choisissez-en un et peignez, il ne se dépose que là où vous passez. L’<strong>Opacité</strong> règle sa force.',
+      },
+      {
+        id: 'degrade',
+        title: 'Remplir d’un dégradé de couleurs',
+        video: { file: 'baguette', caption: 'Après une sélection à la baguette : l’outil Dégradé, tracé de haut en bas.' },
+        ask: ['faire un dégradé', 'dégradé de couleurs', 'fondu entre deux couleurs', 'ciel en dégradé', 'gradient', 'couleur progressive', 'remplir une zone de couleur', 'changer la couleur du fond', 'changer la couleur du ciel', 'dégradé transparent'],
+        steps: [
+          'Sélectionnez d’abord la zone à remplir (la <strong>Baguette</strong> est idéale pour un ciel ou un fond). Sans sélection, le dégradé couvre toute la photo.',
+          'Onglet <strong>Pinceau</strong>, outil <strong>Dégradé</strong>.',
+          'Choisissez la <strong>couleur de départ</strong> dans la palette, puis la <strong>couleur d’arrivée</strong> (ou « Transparent »).',
+          '<strong>Faites glisser sur la photo</strong>, de l’endroit où commence la première couleur jusqu’à celui où finit la seconde : la direction et la longueur du trait donnent celles du dégradé.',
+        ],
+        table: [
+          ['En ligne droite / En cercle', 'Le dégradé suit le trait, ou rayonne à partir de son point de départ.'],
+          ['Transparent', 'La couleur s’efface peu à peu et laisse voir la photo : pour assombrir ou teinter un ciel en douceur.'],
+          ['Garder les détails de la photo', 'Le dégradé teinte la zone au lieu de la recouvrir : les nuages, les plis, les textures restent visibles.'],
+          ['Opacité', 'Dose la force du dégradé.'],
+        ],
+        note: 'Le bouton « Appliquer à toute la zone sélectionnée » pose directement un dégradé du haut vers le bas.',
       },
       {
         id: 'couleur-pinceau',

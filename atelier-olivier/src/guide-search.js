@@ -63,6 +63,8 @@ const CONCEPTS = [
   'internet ligne cloud connexion reseau confidentialite prive privee',
   'curseur curseurs reglage reglages glissiere regler ajuster',
   'carte graphique pilote compatibilite',
+  'baguette magique tolerance sensibilite automatique similaire uni unie',
+  'degrade gradient progressif progressive nuancier',
 ];
 
 const SUFFIXES = ['issements', 'issement', 'ements', 'ement', 'ations', 'ation', 'ateurs', 'ateur', 'atrices', 'atrice', 'ables', 'able', 'ibles', 'ible', 'euses', 'euse', 'eurs', 'eur', 'ives', 'ive', 'ifs', 'ages', 'age', 'ites', 'ite', 'ees', 'ee', 'es', 'er', 'ez', 'ir', 'is', 'it', 'ie', 'ant', 'ent', 'e', 's', 'x'];

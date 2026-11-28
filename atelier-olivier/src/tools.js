@@ -1,4 +1,4 @@
-// Outils « à la main » : sélection (lasso libre, lasso par points, rectangle, ellipse)
+// Outils « à la main » : sélection (lasso libre, lasso par points, baguette magique, rectangle, ellipse)
 // et pinceau (peindre, coloriser, gomme, retouches locales et tous les filtres de l'onglet « Filtres »).
 import { makeCanvas, context } from './codecs.js';
 import { DEFAULTS, PRESETS } from './params.js';
@@ -10,6 +10,7 @@ const PAINT_MODES = [
   { id: 'peindre', group: 'outil', name: 'Peindre', hint: 'couleur opaque', blend: 'source-over', usesColor: true },
   { id: 'coloriser', group: 'outil', name: 'Coloriser', hint: 'teinte, en gardant les détails', blend: 'color', usesColor: true },
   { id: 'gomme', group: 'outil', name: 'Gomme', hint: 'retrouve la photo d’origine', blend: 'source-over', source: 'reference' },
+  { id: 'degrade', group: 'outil', name: 'Dégradé', hint: 'd’une couleur à une autre', blend: 'source-over', usesColor: true, gradient: true },
 ];
 
 // Retouches locales : chacune correspond exactement à un curseur de l'onglet « Réglages ».
@@ -39,7 +40,7 @@ export const PALETTE = [
   '#2b2118', '#6b4a2b', '#c9a15a', '#c2a878', '#ffffff', '#b8b8b8', '#808080', '#111111',
 ];
 
-const SELECTION_TOOLS = ['lasso', 'polygone', 'rectangle', 'ellipse'];
+const SELECTION_TOOLS = ['lasso', 'polygone', 'baguette', 'rectangle', 'ellipse'];
 
 /**
  * env : { state, view, stage, engine(), dpr(), toast, commit, freeze, requestDraw, afterPixels, isNeutral }
@@ -52,6 +53,12 @@ export function createTools(env) {
     selectionTool: 'lasso',
     selectionMode: 'new',
     feather: 0,
+    tolerance: 25, // baguette magique : écart de couleur accepté
+    contiguous: true, // baguette magique : seulement la zone d'un seul tenant
+    gradientEnd: '#f2e2a0',
+    gradientTransparent: false,
+    gradientShape: 'lineaire',
+    gradientKeep: false, // dégradé posé en « teinte », en gardant les détails de la photo
     brushMode: 'coloriser',
     color: '#b3423a',
     size: 30,
@@ -126,13 +133,14 @@ export function createTools(env) {
     return out;
   }
 
-  function makeSelection(hard, outlines, inverted, feather) {
+  function makeSelection(hard, outlines, inverted, feather, raster = false) {
     const scale = hard.width / state.base.width;
     return {
       hard,
       outlines,
       inverted,
       feather,
+      raster, // vrai si la baguette magique est intervenue : le contour se dessine d'après le masque
       scale,
       mask: featherMask(hard, ((feather / 100) * Math.max(state.base.width, state.base.height) * 0.05) * scale),
       width: state.base.width,
@@ -140,18 +148,144 @@ export function createTools(env) {
     };
   }
 
-  function combine(points, mode) {
-    const previous = mode === 'new' ? null : state.selection;
+  function maskSize() {
     const scale = Math.min(1, MASK_SIDE / Math.max(state.base.width, state.base.height));
-    const hard = makeCanvas(Math.max(1, Math.round(state.base.width * scale)), Math.max(1, Math.round(state.base.height * scale)));
+    return [Math.max(1, Math.round(state.base.width * scale)), Math.max(1, Math.round(state.base.height * scale))];
+  }
+
+  /** Nouvelle zone = ancienne (selon le mode) combinée avec une forme (points) ou un masque (canvas). */
+  function combine(shape, mode, previous = mode === 'new' ? null : state.selection) {
+    const [width, height] = maskSize();
+    const hard = makeCanvas(width, height);
     const ctx = context(hard);
-    if (previous) ctx.drawImage(previous.hard, 0, 0, hard.width, hard.height);
-    ctx.fillStyle = '#ffffff';
+    if (previous) ctx.drawImage(previous.hard, 0, 0, width, height);
     ctx.globalCompositeOperation = mode === 'sub' ? 'destination-out' : 'source-over';
-    tracePath(ctx, points, hard.width / state.base.width);
-    ctx.fill();
-    const outlines = previous ? [...previous.outlines, points] : [points];
-    return makeSelection(hard, outlines, previous ? previous.inverted : false, settings.feather);
+    const isMask = !Array.isArray(shape);
+    if (isMask) {
+      ctx.filter = 'blur(0.6px)'; // adoucit l'escalier des pixels
+      ctx.drawImage(shape, 0, 0, width, height);
+      ctx.filter = 'none';
+    } else {
+      ctx.fillStyle = '#ffffff';
+      tracePath(ctx, shape, width / state.base.width);
+      ctx.fill();
+    }
+    const outlines = isMask ? (previous ? previous.outlines : []) : previous ? [...previous.outlines, shape] : [shape];
+    return makeSelection(hard, outlines, previous ? previous.inverted : false, settings.feather, isMask || Boolean(previous && previous.raster));
+  }
+
+  // --- Baguette magique : sélectionne la zone de couleur proche du point cliqué ---------------
+  let wandCache = null; // pixels de la photo à la résolution du masque
+  let wandLast = null; // dernier clic, pour ajuster la tolérance après coup
+
+  function wandPixels() {
+    if (wandCache && wandCache.base === state.base) return wandCache;
+    const [width, height] = maskSize();
+    const small = makeCanvas(width, height);
+    const ctx = context(small);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(state.base, 0, 0, width, height);
+    wandCache = { base: state.base, width, height, data: ctx.getImageData(0, 0, width, height).data };
+    return wandCache;
+  }
+
+  /** Masque (canvas) des pixels dont la couleur est proche de celle du point (x, y), en pixels image. */
+  function wandMask(x, y, tolerance, contiguous) {
+    const { width, height, data } = wandPixels();
+    const sx = Math.min(width - 1, Math.max(0, Math.floor((x / state.base.width) * width)));
+    const sy = Math.min(height - 1, Math.max(0, Math.floor((y / state.base.height) * height)));
+    // Couleur de référence : moyenne du voisinage immédiat, pour ne pas dépendre d'un pixel isolé.
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let n = 0;
+    for (let j = Math.max(0, sy - 1); j <= Math.min(height - 1, sy + 1); j++) {
+      for (let i = Math.max(0, sx - 1); i <= Math.min(width - 1, sx + 1); i++) {
+        const o = (j * width + i) * 4;
+        r += data[o];
+        g += data[o + 1];
+        b += data[o + 2];
+        n += 1;
+      }
+    }
+    r /= n;
+    g /= n;
+    b /= n;
+    const limit = (tolerance / 100) * 160;
+    const close = (p) => {
+      const o = p * 4;
+      return Math.abs(data[o] - r) <= limit && Math.abs(data[o + 1] - g) <= limit && Math.abs(data[o + 2] - b) <= limit;
+    };
+    const selected = new Uint8Array(width * height);
+    if (!contiguous) {
+      for (let p = 0; p < selected.length; p++) if (close(p)) selected[p] = 1;
+    } else {
+      // Propagation de proche en proche à partir du point cliqué. Un pixel est pris s'il ressemble
+      // à la couleur cliquée ; ou, pour suivre un dégradé naturel (un ciel, un mur éclairé de biais),
+      // s'il prolonge en douceur un pixel déjà pris sans trop s'éloigner de la couleur cliquée.
+      const far = limit * 1.9;
+      const smooth = Math.max(2, limit / 8);
+      const extends_ = (p, q) => {
+        const o = q * 4;
+        const n = p * 4;
+        return (
+          Math.abs(data[o] - data[n]) <= smooth && Math.abs(data[o + 1] - data[n + 1]) <= smooth && Math.abs(data[o + 2] - data[n + 2]) <= smooth &&
+          Math.abs(data[o] - r) <= far && Math.abs(data[o + 1] - g) <= far && Math.abs(data[o + 2] - b) <= far
+        );
+      };
+      const queue = new Int32Array(width * height);
+      let head = 0;
+      let tail = 0;
+      const seed = sy * width + sx;
+      selected[seed] = 1;
+      queue[tail++] = seed;
+      while (head < tail) {
+        const p = queue[head++];
+        const column = p % width;
+        const visit = (q) => {
+          if (!selected[q] && (close(q) || extends_(p, q))) {
+            selected[q] = 1;
+            queue[tail++] = q;
+          }
+        };
+        if (column > 0) visit(p - 1);
+        if (column < width - 1) visit(p + 1);
+        if (p >= width) visit(p - width);
+        if (p < selected.length - width) visit(p + width);
+      }
+    }
+    const image = new ImageData(width, height);
+    for (let p = 0; p < selected.length; p++) {
+      if (selected[p]) {
+        image.data[p * 4] = image.data[p * 4 + 1] = image.data[p * 4 + 2] = image.data[p * 4 + 3] = 255;
+      }
+    }
+    const mask = makeCanvas(width, height);
+    context(mask).putImageData(image, 0, 0);
+    return mask;
+  }
+
+  async function wandClick(point, mode) {
+    if (mode === 'sub' && !state.selection) return;
+    await env.freeze(); // la baguette lit les couleurs de la photo telle qu'on la voit
+    const previous = mode === 'new' ? null : state.selection;
+    const selection = combine(wandMask(point[0], point[1], settings.tolerance, settings.contiguous), mode, previous);
+    setSelection(selection);
+    wandLast = { point, mode, previous, result: selection, base: state.base };
+    env.commit(mode === 'add' ? 'Zone ajoutée (baguette)' : mode === 'sub' ? 'Zone retirée (baguette)' : 'Baguette magique');
+  }
+
+  /** Recalcule la dernière sélection à la baguette avec les réglages courants (tolérance, contiguïté). */
+  function wandRefine(final) {
+    const last = wandLast;
+    if (!last || last.result !== state.selection || last.base !== state.base) return;
+    const selection = combine(wandMask(last.point[0], last.point[1], settings.tolerance, settings.contiguous), last.mode, last.previous);
+    state.selection = selection;
+    last.result = selection;
+    env.engine().setMask(selection.mask);
+    refreshSelectionUi();
+    env.requestDraw();
+    if (final) env.commit('Tolérance de la baguette');
   }
 
   /** Remplace la sélection courante ; fige d'abord les réglages en cours sur l'ancienne zone. */
@@ -179,7 +313,7 @@ export function createTools(env) {
     ctx.globalCompositeOperation = 'xor';
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, hard.width, hard.height);
-    await replaceSelection(makeSelection(hard, current.outlines, !current.inverted, current.feather), 'Sélection inversée');
+    await replaceSelection(makeSelection(hard, current.outlines, !current.inverted, current.feather, current.raster), 'Sélection inversée');
   }
 
   /** Rectangle englobant de la zone sélectionnée, en pixels image (null si vide). */
@@ -220,7 +354,8 @@ export function createTools(env) {
     const current = state.selection;
     if (!current) return;
     // Le contour progressif se règle en direct, sans figer les réglages.
-    const next = makeSelection(current.hard, current.outlines, current.inverted, value);
+    const next = makeSelection(current.hard, current.outlines, current.inverted, value, current.raster);
+    if (wandLast && wandLast.result === current) wandLast.result = next;
     state.selection = next;
     env.engine().setMask(next.mask);
     env.requestDraw();
@@ -280,6 +415,11 @@ export function createTools(env) {
 
   function selectionPointerDown(event) {
     const point = clampPoint(toImage(event));
+    if (settings.selectionTool === 'baguette') {
+      const [x, y] = toImage(event);
+      if (x >= 0 && y >= 0 && x < state.base.width && y < state.base.height) wandClick(point, modeFor(event));
+      return;
+    }
     if (settings.selectionTool === 'polygone') {
       if (!polygon) {
         polygon = { points: [point], mode: modeFor(event), hover: point };
@@ -333,6 +473,10 @@ export function createTools(env) {
     let d = '';
     let first = null;
     if (drag) d = pathData(drag.points, drag.tool !== 'lasso');
+    if (gradientDrag) {
+      d = pathData([gradientDrag.from, gradientDrag.to], false);
+      first = gradientDrag.from;
+    }
     if (polygon) {
       d = pathData([...polygon.points, polygon.hover], false);
       first = polygon.points[0];
@@ -349,10 +493,11 @@ export function createTools(env) {
   function refreshSelectionUi() {
     const selection = state.selection;
     let d = '';
-    if (selection) {
+    if (selection && !selection.raster) {
       d = selection.outlines.map((points) => pathData(points)).join('');
       if (selection.inverted) d += `M0 0H${selection.width}V${selection.height}H0Z`;
     }
+    ringKey = '';
     $('#selection-path').setAttribute('d', d);
     $('#selection-path-dark').setAttribute('d', d);
     $('#selection-chip').hidden = !selection;
@@ -370,14 +515,89 @@ export function createTools(env) {
     const ty = (canvas.height / 2 + view.panY - (state.base.height / 2) * view.zoom) / ratio;
     $('#selection-g').setAttribute('transform', `matrix(${k} 0 0 ${k} ${tx} ${ty})`);
     $('#selection-layer').style.display = state.crop ? 'none' : '';
-    if (polygon) $('#lasso-start').setAttribute('r', 5 * screenUnit());
+    if (polygon || gradientDrag) $('#lasso-start').setAttribute('r', 5 * screenUnit());
     layoutCursor();
+    drawRasterOutline();
   }
+
+  // Contour d'une zone issue de la baguette : un liseré calculé à partir du masque, avec des
+  // pointillés qui défilent comme pour les lassos.
+  const ring = makeCanvas(1, 1);
+  const ringTemp = makeCanvas(1, 1);
+  let ringKey = '';
+  let antsPhase = 0;
+  let antsPattern = null;
+
+  function drawRasterOutline() {
+    const overlay = $('#selection-raster');
+    const selection = state.selection;
+    const visible = Boolean(selection && selection.raster && state.base && !state.crop);
+    overlay.style.display = visible ? '' : 'none';
+    if (!visible) return;
+    const canvas = env.engine().canvas;
+    const key = [canvas.width, canvas.height, view.zoom, view.panX, view.panY].join('/');
+    if (key !== ringKey || ring.mask !== selection.hard) {
+      ringKey = key;
+      ring.mask = selection.hard;
+      for (const target of [ring, ringTemp, overlay]) {
+        if (target.width !== canvas.width || target.height !== canvas.height) {
+          target.width = canvas.width;
+          target.height = canvas.height;
+        }
+      }
+      const iw = state.base.width * view.zoom;
+      const ih = state.base.height * view.zoom;
+      const x0 = canvas.width / 2 + view.panX - iw / 2;
+      const y0 = canvas.height / 2 + view.panY - ih / 2;
+      const rctx = ring.getContext('2d');
+      rctx.globalCompositeOperation = 'source-over';
+      rctx.clearRect(0, 0, ring.width, ring.height);
+      rctx.imageSmoothingEnabled = selection.hard.width > iw; // agrandi : pixels nets ; réduit : lissé
+      const t = 1.3 * env.dpr();
+      for (const [dx, dy] of [[-t, 0], [t, 0], [0, -t], [0, t]]) rctx.drawImage(selection.hard, x0 + dx, y0 + dy, iw, ih);
+      rctx.globalCompositeOperation = 'destination-out';
+      rctx.drawImage(selection.hard, x0, y0, iw, ih);
+    }
+    if (!antsPattern) {
+      const tile = makeCanvas(8, 8);
+      const tctx = tile.getContext('2d');
+      tctx.strokeStyle = '#12150d';
+      tctx.lineWidth = 3;
+      for (const shift of [-8, 0, 8]) {
+        tctx.beginPath();
+        tctx.moveTo(shift, 8);
+        tctx.lineTo(shift + 8, 0);
+        tctx.stroke();
+      }
+      antsPattern = overlay.getContext('2d').createPattern(tile, 'repeat');
+    }
+    const tctx = ringTemp.getContext('2d');
+    tctx.globalCompositeOperation = 'source-over';
+    tctx.clearRect(0, 0, ringTemp.width, ringTemp.height);
+    tctx.drawImage(ring, 0, 0);
+    tctx.globalCompositeOperation = 'source-in';
+    tctx.fillStyle = antsPattern;
+    tctx.save();
+    tctx.translate(antsPhase, 0);
+    tctx.fillRect(-8, 0, ringTemp.width + 16, ringTemp.height);
+    tctx.restore();
+    const octx = overlay.getContext('2d');
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    octx.drawImage(ring, 0, 0);
+    octx.drawImage(ringTemp, 0, 0);
+  }
+
+  setInterval(() => {
+    if (!state.selection || !state.selection.raster || document.hidden || document.querySelector('dialog[open]')) return;
+    antsPhase = (antsPhase + 1) % 8;
+    drawRasterOutline();
+  }, 110);
 
   // -------------------------------------------------------------------------
   // Pinceau
   // -------------------------------------------------------------------------
   let stroke = null;
+  let gradientDrag = null; // dégradé : ligne tracée de la couleur de départ à la couleur d'arrivée
   let strokeCanvas = null;
   let scratch = null;
   let tip = null;
@@ -470,6 +690,16 @@ export function createTools(env) {
         const pixels = env.engine().renderTile({ ...DEFAULTS, ...mode.params }, current.snapshot, x, y, w, h, { useMask: false });
         sctx.putImageData(new ImageData(pixels, w, h), 0, 0);
       }
+    } else if (current.gradient) {
+      const { from, to, shape, end } = current.gradient;
+      const paint =
+        shape === 'radial'
+          ? sctx.createRadialGradient(from[0] - x, from[1] - y, 0, from[0] - x, from[1] - y, Math.max(1, Math.hypot(to[0] - from[0], to[1] - from[1])))
+          : sctx.createLinearGradient(from[0] - x, from[1] - y, to[0] - x, to[1] - y);
+      paint.addColorStop(0, current.color);
+      paint.addColorStop(1, end);
+      sctx.fillStyle = paint;
+      sctx.fillRect(0, 0, w, h);
     } else {
       sctx.fillStyle = mode.fill || current.color;
       sctx.fillRect(0, 0, w, h);
@@ -487,7 +717,7 @@ export function createTools(env) {
     wctx.globalAlpha = 1;
     wctx.clearRect(x, y, w, h);
     wctx.drawImage(current.snapshot, x, y, w, h, x, y, w, h);
-    wctx.globalCompositeOperation = mode.blend;
+    wctx.globalCompositeOperation = current.gradient && current.gradient.keep ? 'color' : mode.blend;
     wctx.globalAlpha = current.opacity;
     wctx.drawImage(scratch, 0, 0, w, h, x, y, w, h);
     wctx.globalCompositeOperation = 'source-over';
@@ -583,13 +813,56 @@ export function createTools(env) {
       return;
     }
     env.pointerTarget.setPointerCapture(event.pointerId);
+    if (brushMode().gradient) {
+      const point = toImage(event);
+      gradientDrag = { from: point, to: point };
+      refreshLive();
+      return;
+    }
     stroke = beginStroke();
     stampTo(stroke, toImage(event));
+  }
+
+  /** Remplit la zone sélectionnée (ou toute la photo) d'un dégradé allant de « from » à « to ». */
+  async function applyGradient(from, to) {
+    if (!state.base || state.busy || stroke) return;
+    await ensurePaintable();
+    const current = beginStroke();
+    const hex = settings.color;
+    const transparent = `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, 0)`;
+    current.gradient = { from, to, shape: settings.gradientShape, end: settings.gradientTransparent ? transparent : settings.gradientEnd, keep: settings.gradientKeep };
+    const { width, height } = state.base;
+    const ctx = context(strokeCanvas);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    compose(current, { x: 0, y: 0, w: width, h: height });
+    ctx.clearRect(0, 0, width, height);
+    env.engine().setImage(current.work);
+    env.commit(`Dégradé (${state.selection ? 'zone sélectionnée' : 'photo entière'})`);
+    env.afterPixels();
+    env.requestDraw();
+  }
+
+  function gradientPointerUp() {
+    const drag = gradientDrag;
+    if (!drag) return;
+    gradientDrag = null;
+    refreshLive();
+    if (Math.hypot(drag.to[0] - drag.from[0], drag.to[1] - drag.from[1]) < 6 * screenUnit()) {
+      env.toast('Pour un dégradé, faites glisser sur la photo : du point de départ de la première couleur jusqu’à la seconde.');
+      return;
+    }
+    applyGradient(drag.from, drag.to);
   }
 
   function brushPointerMove(event) {
     lastPointer = event;
     layoutCursor();
+    if (gradientDrag) {
+      gradientDrag.to = toImage(event);
+      refreshLive();
+      return;
+    }
     if (!stroke) return;
     const events = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
     for (const sample of events.length ? events : [event]) stampTo(stroke, toImage(sample));
@@ -600,6 +873,12 @@ export function createTools(env) {
     if (!state.base || state.busy || stroke) return;
     if (!(await ensurePaintable()) && !env.isNeutral(state.params)) return;
     const mode = brushMode();
+    if (mode.gradient) {
+      // Sans tracé : dégradé du haut vers le bas de la zone.
+      const box = selectionBounds() || { x: 0, y: 0, w: state.base.width, h: state.base.height };
+      await applyGradient([box.x + box.w / 2, box.y], [box.x + box.w / 2, box.y + box.h]);
+      return;
+    }
     let filtered = null;
     if (mode.params) {
       // Le filtre est d'abord calculé sur toute la photo, exactement comme dans l'onglet « Filtres ».
@@ -626,7 +905,7 @@ export function createTools(env) {
 
   function layoutCursor() {
     const cursor = $('#brush-cursor');
-    const show = state.tab === 'pinceau' && state.base && lastPointer && !settings.pipette && !state.crop && !state.spaceDown;
+    const show = state.tab === 'pinceau' && state.base && lastPointer && !settings.pipette && !state.crop && !state.spaceDown && !brushMode().gradient;
     cursor.hidden = !show;
     if (!show) return;
     const box = stage.getBoundingClientRect();
@@ -651,6 +930,16 @@ export function createTools(env) {
     $('#brush-current').style.setProperty('--swatch', settings.color);
     $('#brush-color-block').classList.toggle('muted', !mode.usesColor);
     $('#btn-pipette').classList.toggle('active', settings.pipette);
+    $('#gradient-options').hidden = !mode.gradient;
+    $('#brush-sliders').classList.toggle('gradient', Boolean(mode.gradient));
+    $('#gradient-end').value = settings.gradientEnd;
+    $('#gradient-end-label').classList.toggle('muted', settings.gradientTransparent);
+    $('#gradient-transparent').checked = settings.gradientTransparent;
+    $('#gradient-keep').checked = settings.gradientKeep;
+    document.querySelectorAll('#gradient-shapes .chip').forEach((chip) => chip.classList.toggle('active', chip.dataset.shape === settings.gradientShape));
+    const preview = settings.gradientTransparent ? 'transparent' : settings.gradientEnd;
+    $('#gradient-preview').style.background =
+      settings.gradientShape === 'radial' ? `radial-gradient(circle, ${settings.color}, ${preview})` : `linear-gradient(90deg, ${settings.color}, ${preview})`;
     stage.classList.toggle('pipette', settings.pipette && state.tab === 'pinceau');
   }
 
@@ -660,10 +949,13 @@ export function createTools(env) {
     const hints = {
       lasso: 'Maintenez le bouton de la souris et entourez la zone.',
       polygone: 'Un clic par point ; double-clic (ou clic sur le premier point) pour fermer. Retour arrière efface le dernier point.',
+      baguette: 'Cliquez sur une couleur de la photo : toute la zone de couleur proche est sélectionnée. Réglez ensuite la tolérance, la zone s’ajuste en direct.',
       rectangle: 'Faites glisser d’un coin à l’autre.',
       ellipse: 'Faites glisser pour tracer l’ovale.',
     };
     $('#selection-hint').textContent = hints[settings.selectionTool];
+    $('#wand-options').hidden = settings.selectionTool !== 'baguette';
+    $('#wand-contiguous').checked = settings.contiguous;
   }
 
   // -------------------------------------------------------------------------
@@ -686,6 +978,26 @@ export function createTools(env) {
         persist();
         refreshSelectionToolUi();
       });
+    });
+    createSlider($('#wand-tolerance'), {
+      label: 'Tolérance',
+      min: 0,
+      max: 100,
+      value: settings.tolerance,
+      defaultValue: 25,
+      onInput: (value) => {
+        settings.tolerance = value;
+        wandRefine(false);
+      },
+      onChange: () => {
+        persist();
+        wandRefine(true);
+      },
+    });
+    $('#wand-contiguous').addEventListener('change', (event) => {
+      settings.contiguous = event.target.checked;
+      persist();
+      wandRefine(true);
     });
     createSlider($('#feather-slider'), {
       label: 'Contour progressif',
@@ -768,6 +1080,30 @@ export function createTools(env) {
     }
     $('#btn-brush-fill').addEventListener('click', fillWithBrush);
 
+    // Options du dégradé
+    $('#gradient-end').addEventListener('input', (event) => {
+      settings.gradientEnd = event.target.value;
+      settings.gradientTransparent = false;
+      persist();
+      refreshBrushUi();
+    });
+    $('#gradient-transparent').addEventListener('change', (event) => {
+      settings.gradientTransparent = event.target.checked;
+      persist();
+      refreshBrushUi();
+    });
+    $('#gradient-keep').addEventListener('change', (event) => {
+      settings.gradientKeep = event.target.checked;
+      persist();
+    });
+    document.querySelectorAll('#gradient-shapes .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        settings.gradientShape = chip.dataset.shape;
+        persist();
+        refreshBrushUi();
+      });
+    });
+
     stage.addEventListener('pointerleave', () => {
       lastPointer = null;
       layoutCursor();
@@ -792,7 +1128,9 @@ export function createTools(env) {
     invertSelection,
     fillWithBrush,
     combine,
-    isDrawing: () => Boolean(stroke || drag),
+    isDrawing: () => Boolean(stroke || drag || gradientDrag),
+    wandClick,
+    applyGradient,
     pointerDown(event) {
       if (!active()) return false;
       if (state.tab === 'selection') selectionPointerDown(event);
@@ -806,6 +1144,7 @@ export function createTools(env) {
     },
     pointerUp() {
       selectionPointerUp();
+      gradientPointerUp();
       endStroke();
     },
     doubleClick() {
@@ -833,6 +1172,7 @@ export function createTools(env) {
     tabChanged() {
       polygon = null;
       drag = null;
+      gradientDrag = null;
       refreshLive();
       refreshBrushUi();
       layoutCursor();
@@ -841,6 +1181,9 @@ export function createTools(env) {
     reset() {
       polygon = null;
       drag = null;
+      gradientDrag = null;
+      wandLast = null;
+      wandCache = null;
       stroke = null;
       strokeCanvas = null;
       refreshLive();
