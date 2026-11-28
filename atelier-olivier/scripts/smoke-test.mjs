@@ -201,7 +201,7 @@ const stroked = await page.evaluate(() => {
 });
 check('trait de pinceau « Sépia » = filtre Sépia', stroked.every((value, i) => Math.abs(value - reference[i]) <= 1) && (await page.evaluate(() => window.__atelier.state.history.at(-1).label)).includes('Sépia'), `${stroked} / ${reference}`);
 
-// 7. Déplacer la photo en mode pinceau : clic droit, clic molette, espace, outil « Déplacer », flèches, molette.
+// 7. Déplacer la photo en mode pinceau : clic droit, clic molette, espace, flèches, molette.
 const viewState = () => page.evaluate(() => ({ x: Math.round(window.__atelier.view.panX), y: Math.round(window.__atelier.view.panY), zoom: window.__atelier.view.zoom, steps: window.__atelier.state.history.length }));
 const centerX = stageBox.x + stageBox.width / 2;
 const centerY = stageBox.y + stageBox.height / 2;
@@ -224,14 +224,9 @@ await dragWith('left', 25, 25);
 await page.keyboard.up('Space');
 const afterSpace = await viewState();
 check('pinceau : espace + glisser déplace la photo', afterSpace.x - afterMiddle.x === 25 && afterSpace.steps === origin.steps);
-await page.click('#btn-hand');
-await dragWith('left', -50, -15);
-const afterHand = await viewState();
-check('pinceau : outil « Déplacer »', afterHand.x - afterSpace.x === -50 && afterHand.steps === origin.steps, JSON.stringify(afterHand));
-await page.click('#btn-hand');
 await dragWith('left', 8, 0);
 const afterPaint = await viewState();
-check('pinceau : retour au pinceau après « Déplacer »', afterPaint.x === afterHand.x && afterPaint.steps === origin.steps + 1);
+check('pinceau : le clic gauche peint sans déplacer', afterPaint.x === afterSpace.x && afterPaint.steps === origin.steps + 1);
 await page.mouse.click(centerX, centerY, { button: 'right' });
 await page.keyboard.press('ArrowLeft');
 const afterArrow = await viewState();
@@ -240,6 +235,49 @@ await page.mouse.move(centerX, centerY);
 await page.mouse.wheel(0, -240);
 await page.waitForTimeout(150);
 check('pinceau : la molette zoome', (await viewState()).zoom > afterArrow.zoom);
+
+// 8. Le guide : chaque chapitre s'affiche et chacune de ses vidéos se charge et se lit.
+const guideReport = await page.evaluate(async () => {
+  const guide = window.__atelier.guide();
+  const chapters = Array.from(document.querySelectorAll('#guide-chapters .guide-chapter')).map((button) => button.dataset.chapter);
+  const problems = [];
+  let videos = 0;
+  for (const chapter of chapters) {
+    guide.open(chapter);
+    if (!document.querySelector('#guide-content h2')) problems.push(`${chapter} : page vide`);
+    for (const video of document.querySelectorAll('#guide-content video')) {
+      videos += 1;
+      const name = video.getAttribute('src');
+      await new Promise((resolve) => {
+        if (video.readyState >= 2) return resolve();
+        video.addEventListener('loadeddata', resolve, { once: true });
+        video.addEventListener('error', resolve, { once: true });
+        setTimeout(resolve, 8000);
+        video.load();
+      });
+      if (video.readyState < 2 || video.error) problems.push(`${name} illisible`);
+      else if (!(video.duration > 3)) problems.push(`${name} trop courte`);
+      const poster = await fetch(video.getAttribute('poster')).then((r) => r.ok).catch(() => false);
+      if (!poster) problems.push(`${name} sans image d'attente`);
+    }
+  }
+  // Lecture réelle d'une vidéo : le temps doit avancer.
+  guide.open('selection');
+  const first = document.querySelector('#guide-content video');
+  await first.play().catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  const playing = first.currentTime > 0.2;
+  guide.open('reglages');
+  const byTab = document.querySelector('#guide-content h2').textContent;
+  guide.close();
+  return { chapters: chapters.length, videos, problems, playing, byTab, closed: !document.querySelector('#guide-dialog').open };
+});
+check('guide : chapitres et vidéos', guideReport.problems.length === 0 && guideReport.chapters === 11 && guideReport.videos === 12, `${guideReport.chapters} chapitres, ${guideReport.videos} vidéos ${guideReport.problems.join(' ; ')}`);
+check('guide : lecture d’une vidéo', guideReport.playing);
+check('guide : ouverture depuis un onglet, fermeture', guideReport.byTab === 'Réglages' && guideReport.closed, guideReport.byTab);
+await page.keyboard.press('F1');
+check('guide : touche F1', await page.evaluate(() => document.querySelector('#guide-dialog').open));
+await page.keyboard.press('F1');
 
 if (process.platform !== 'win32') {
   // Sous Windows, cet appel ouvrirait la vraie fenêtre du scanner : on ne le teste qu'ailleurs.

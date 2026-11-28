@@ -20,6 +20,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.onnx': 'application/octet-stream',
+  '.webm': 'video/webm',
 };
 
 const DIST_DIR = path.join(__dirname, 'dist');
@@ -94,15 +95,27 @@ function registerAppProtocol() {
     if (!file) return new Response('Interdit', { status: 403 });
     try {
       const data = await fsp.readFile(file);
-      return new Response(data, {
-        headers: {
-          'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-          'Cross-Origin-Opener-Policy': 'same-origin',
-          'Cross-Origin-Embedder-Policy': 'require-corp',
-          'Cross-Origin-Resource-Policy': 'same-origin',
-          'Cache-Control': 'no-cache',
-        },
-      });
+      const headers = {
+        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Cache-Control': 'no-cache',
+        'Accept-Ranges': 'bytes',
+      };
+      // Les vidéos du guide sont lues par morceaux (retour au début, boucle) : requêtes « Range ».
+      const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
+      if (range && (range[1] || range[2])) {
+        const size = data.length;
+        const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+        const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (start >= size || start > end) return new Response('', { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+        return new Response(data.subarray(start, end + 1), {
+          status: 206,
+          headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) },
+        });
+      }
+      return new Response(data, { headers });
     } catch {
       return new Response('Introuvable', { status: 404 });
     }

@@ -4,6 +4,7 @@ import { DEFAULTS, SLIDER_GROUPS, PRESETS, TONES, BW_FILTERS, isNeutral, analyse
 import { FORMATS, decodeImage, encodeImage, resizeCanvas, makeCanvas, context } from './codecs.js';
 import * as ai from './ai.js';
 import { createTools } from './tools.js';
+import { setupGuide } from './guide.js';
 
 const $ = (selector) => document.querySelector(selector);
 const api = window.atelier;
@@ -25,7 +26,6 @@ const state = {
   selection: null, // zone sélectionnée (lasso) : les réglages et le pinceau s'y limitent
   reference: null, // photo « d'origine » pour la gomme du pinceau
   spaceDown: false,
-  handTool: false, // bouton « Déplacer » : le clic gauche déplace la photo dans tous les onglets
   busy: false,
   tab: 'reglages',
 };
@@ -33,6 +33,7 @@ const view = { zoom: 1, panX: 0, panY: 0, fit: true };
 const controls = {};
 let engine = null;
 let tools = null;
+let guide = null;
 
 const rad = (degrees) => (degrees * Math.PI) / 180;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -479,6 +480,14 @@ async function openBytes(bytes, name, filePath = null) {
     selectTab('reglages');
     document.title = `${name} — L'Atelier d'Olivier`;
     if (reduced) toast('Cette photo est immense : elle a été légèrement réduite pour rester fluide.');
+    try {
+      if (!localStorage.getItem('atelier-guide-signale')) {
+        localStorage.setItem('atelier-guide-signale', '1');
+        toast('Besoin d’un coup de main ? Le guide illustré est en haut à droite (touche F1).', { action: 'Ouvrir le guide', onAction: () => guide.open('demarrer') });
+      }
+    } catch {
+      /* stockage indisponible : pas de rappel */
+    }
   } catch (error) {
     console.error(error);
     toast(`Impossible d’ouvrir « ${name} ». Le fichier n’est peut-être pas une image.`, { error: true });
@@ -1199,8 +1208,8 @@ function buildPanel() {
 
 function setupStageInteractions() {
   // --- Déplacement de la photo -------------------------------------------------------------
-  // Clic gauche avec l'outil « Déplacer » (ou hors des onglets Sélection / Pinceau), barre
-  // d'espace maintenue, clic droit ou clic sur la molette. Le suivi se fait sur la fenêtre
+  // Clic gauche hors des onglets Sélection / Pinceau ; dans ces onglets : barre d'espace
+  // maintenue, clic droit ou clic sur la molette. Le suivi se fait sur la fenêtre
   // entière, pour ne dépendre ni de la capture du pointeur ni du type de souris.
   let pan = null;
   const startPan = (event) => {
@@ -1227,7 +1236,7 @@ function setupStageInteractions() {
     viewHost.classList.remove('panning');
     tools.pointerUp();
   };
-  const wantsPan = (event) => event.button !== 0 || state.handTool || state.spaceDown;
+  const wantsPan = (event) => event.button !== 0 || state.spaceDown;
 
   viewHost.addEventListener('contextmenu', (event) => event.preventDefault());
   viewHost.addEventListener('auxclick', (event) => event.preventDefault());
@@ -1334,14 +1343,6 @@ function setupStageInteractions() {
   window.matchMedia('(resolution: 1dppx)').addEventListener('change', resizeStage);
 }
 
-/** Outil « Déplacer » : tant qu'il est actif, le clic gauche déplace la photo (dans tous les onglets). */
-function setHandTool(on) {
-  state.handTool = Boolean(on);
-  $('#btn-hand').classList.toggle('active', state.handTool);
-  app.classList.toggle('hand-tool', state.handTool);
-  tools.layout();
-}
-
 function nudgeView(dx, dy) {
   if (!state.base || state.crop) return;
   view.panX += dx;
@@ -1379,7 +1380,6 @@ function setupToolbar() {
   $('#btn-zoom-in').addEventListener('click', () => zoomAt(1.3));
   $('#btn-zoom-out').addEventListener('click', () => zoomAt(1 / 1.3));
   $('#btn-zoom-fit').addEventListener('click', () => state.base && !state.crop && fitView());
-  $('#btn-hand').addEventListener('click', () => setHandTool(!state.handTool));
   $('#btn-compare').addEventListener('click', () => {
     if (!state.base || state.crop) return;
     state.compare = !state.compare;
@@ -1391,6 +1391,17 @@ function setupToolbar() {
   for (const type of ['pointerup', 'pointerleave', 'pointercancel']) before.addEventListener(type, () => setBefore(false));
 
   $('#brand').addEventListener('click', () => $('#about-dialog').showModal());
+
+  // Le guide : bouton de la barre, lien de l'accueil, lien de chaque onglet et touche F1.
+  $('#btn-guide').addEventListener('click', () => guide.open());
+  $('#btn-welcome-guide').addEventListener('click', () => guide.open('demarrer'));
+  $('#btn-tab-guide').addEventListener('click', () => guide.open(state.tab));
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'F1') return;
+    event.preventDefault();
+    if (guide.isOpen()) guide.close();
+    else if (!document.querySelector('dialog[open]')) guide.open(state.base ? state.tab : 'demarrer');
+  });
 
   window.addEventListener('keydown', (event) => {
     if (document.querySelector('dialog[open]')) return;
@@ -1431,14 +1442,10 @@ function setupToolbar() {
       zoomAt(1.3);
     } else if (key === '-') {
       zoomAt(1 / 1.3);
-    } else if (key === 'h') {
-      setHandTool(!state.handTool);
     } else if (key.startsWith('arrow') && event.target.type !== 'range') {
       event.preventDefault();
       const step = (event.shiftKey ? 200 : 60) * dpr();
       nudgeView(key === 'arrowleft' ? step : key === 'arrowright' ? -step : 0, key === 'arrowup' ? step : key === 'arrowdown' ? -step : 0);
-    } else if (key === 'escape' && state.handTool && !state.crop) {
-      setHandTool(false);
     } else if (key === '0') {
       if (state.base && !state.crop) fitView();
     } else if (key === '1') {
@@ -1511,6 +1518,7 @@ async function start() {
       updateStatus();
     },
   });
+  guide = setupGuide();
   buildPanel();
   tools.build(createSlider);
   $('#btn-select-crop').addEventListener('click', cropToSelection);
@@ -1568,6 +1576,6 @@ async function start() {
 }
 
 // Accès pour les tests automatisés.
-window.__atelier = { state, view, setHandTool, tools: () => tools, freeze, restore, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
+window.__atelier = { state, view, guide: () => guide, tools: () => tools, freeze, restore, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
 
 start();

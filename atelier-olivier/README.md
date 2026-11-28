@@ -29,6 +29,10 @@ Pour désinstaller : Paramètres Windows → Applications → « L'Atelier d'Oli
 | **Pinceau** | Peindre · coloriser à la main (la couleur se dépose en gardant les détails) · gomme (retrouve la photo d'origine) · retouches locales (éclaircir, assombrir, raviver, adoucir, chacune équivalente à un curseur des Réglages) · **les 12 filtres de l'onglet Filtres, au pinceau, avec un rendu strictement identique** · palette de 24 couleurs, couleur sur mesure, pipette · taille, dureté et opacité · application à toute la zone sélectionnée |
 | **Magie** | Amélioration de la définition par IA (restauration, agrandissement ×2 et ×4) · colorisation automatique des photos noir et blanc |
 
+**Guide** (barre du haut, ou touche `F1`) : un mode d'emploi illustré intégré à l'atelier, en
+11 chapitres, avec 12 courtes vidéos de démonstration et des pictogrammes animés pour les gestes
+de souris et de clavier. Chaque onglet a aussi un lien « Comment utiliser cet onglet ».
+
 **Numériser** (barre du haut) : acquisition depuis un scanner, soit par son pilote **TWAIN**,
 soit par la fenêtre de numérisation de Windows (WIA).
 
@@ -37,8 +41,8 @@ Formats enregistrés : **JPEG, PNG, PDF, WebP, TIFF, AVIF, BMP, GIF**, avec choi
 
 Raccourcis : `Ctrl+O` ouvrir · `Ctrl+S` enregistrer · `Ctrl+Z` / `Ctrl+Y` annuler / rétablir ·
 `Ctrl+D` désélectionner · `Espace` (maintenu) voir l'original, ou déplacer la photo dans les
-onglets Sélection et Pinceau · bouton « Déplacer » (touche `H`), clic droit ou flèches du clavier
-pour déplacer la photo · molette pour zoomer · double-clic pour passer à 100 % ·
+onglets Sélection et Pinceau · clic droit maintenu ou flèches du clavier pour déplacer la
+photo · molette pour zoomer · double-clic pour passer à 100 % ·
 double-clic sur un curseur pour le remettre à zéro · `Alt` + clic avec le pinceau pour prélever
 une couleur. On peut aussi glisser-déposer une photo
 dans la fenêtre ou la coller depuis le presse-papiers.
@@ -70,9 +74,15 @@ Organisation du code :
 - `src/params.js` — réglages, filtres et amélioration automatique ;
 - `src/codecs.js`, `src/codec-worker.js` — lecture et écriture des formats d'image ;
 - `src/tools.js` — sélection (lassos) et pinceau ;
+- `src/guide.js` — le guide intégré ; ses vidéos (`src/assets/guide/`) sont réenregistrées par
+  `xvfb-run -a -s "-screen 0 1200x800x24" node scripts/record-guide.mjs` (il faut `ffmpeg`) ;
 - `native/twain-scan.c` — petit programme d'acquisition TWAIN (compilé dans `bin/twain-scan.exe`) ;
 - `src/ai.js`, `src/ai-worker.js` — super-résolution et colorisation (ONNX Runtime Web) ;
 - `src/app.js`, `src/index.html`, `src/styles.css` — interface.
+
+Les photos qui servent aux vidéos du guide (`scripts/guide-samples/`) viennent du jeu d'exemples
+de scikit-image : portrait de l'astronaute Eileen Collins (NASA, domaine public), chat « Chelsea »,
+tasse de café et fusée (CC0).
 
 ## Briques open source utilisées
 
