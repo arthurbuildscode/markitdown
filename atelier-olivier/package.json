@@ -1,9 +1,9 @@
 {
   "name": "atelier-olivier",
   "productName": "Atelier Olivier",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "L'Atelier d'Olivier — retouche photo simple et élégante",
-  "author": "Famille Denise",
+  "author": "Famille DENISE",
   "license": "MIT",
   "private": true,
   "main": "main.js",

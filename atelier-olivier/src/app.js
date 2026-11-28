@@ -3,6 +3,7 @@ import { Engine } from './engine.js';
 import { DEFAULTS, SLIDER_GROUPS, PRESETS, TONES, BW_FILTERS, isNeutral, analyse, autoEnhance } from './params.js';
 import { FORMATS, decodeImage, encodeImage, resizeCanvas, makeCanvas, context } from './codecs.js';
 import * as ai from './ai.js';
+import { createTools } from './tools.js';
 
 const $ = (selector) => document.querySelector(selector);
 const api = window.atelier;
@@ -21,12 +22,16 @@ const state = {
   compare: false,
   splitX: 0,
   holdBefore: false,
+  selection: null, // zone sélectionnée (lasso) : les réglages et le pinceau s'y limitent
+  reference: null, // photo « d'origine » pour la gomme du pinceau
+  spaceDown: false,
   busy: false,
   tab: 'reglages',
 };
 const view = { zoom: 1, panX: 0, panY: 0, fit: true };
 const controls = {};
 let engine = null;
+let tools = null;
 
 const rad = (degrees) => (degrees * Math.PI) / 180;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -317,6 +322,7 @@ function layoutOverlays() {
   handle.hidden = !(state.compare && !state.crop && state.base);
   if (!handle.hidden) handle.style.left = `${state.splitX / ratio}px`;
   $('#before-badge').hidden = !state.holdBefore;
+  tools.layout();
 
   const layer = $('#crop-layer');
   layer.hidden = !state.crop;
@@ -360,20 +366,24 @@ function setBase(canvas) {
 
 function commit(label) {
   state.history.length = state.index + 1;
-  state.history.push({ base: state.base, params: { ...state.params }, label });
-  // Limite la mémoire : au plus 60 étapes et 5 images distinctes en pleine définition.
+  state.history.push({ base: state.base, params: { ...state.params }, selection: state.selection, reference: state.reference, label });
+  // Limite la mémoire : au plus 80 étapes et ~1,2 Go d'images distinctes en pleine définition
+  // (4 images pour une très grande photo, jusqu'à 40 pour une petite).
+  const budget = Math.min(40, Math.max(4, Math.floor(1.2e9 / (state.base.width * state.base.height * 4))));
   const distinct = () => new Set(state.history.map((entry) => entry.base)).size;
-  while (state.history.length > 60 || distinct() > 5) state.history.shift();
+  while (state.history.length > 80 || distinct() > budget) state.history.shift();
   state.index = state.history.length - 1;
   refreshHistoryUi();
 }
 
 function restore(index) {
-  if (index < 0 || index >= state.history.length || state.busy) return;
+  if (index < 0 || index >= state.history.length || state.busy || tools.isDrawing()) return;
   const entry = state.history[index];
   state.index = index;
   state.params = { ...entry.params };
+  state.reference = entry.reference;
   if (entry.base !== state.base) setBase(entry.base);
+  if (entry.selection !== state.selection) tools.setSelection(entry.selection);
   if (state.crop) startCrop();
   syncControls();
   refreshHistoryUi();
@@ -388,6 +398,38 @@ function refreshHistoryUi() {
 
 function isDirty() {
   return Boolean(state.base) && state.history[state.index] !== state.savedEntry;
+}
+
+/**
+ * Fige les réglages en cours dans la photo (en pleine définition) et remet les curseurs à zéro.
+ * Nécessaire avant de changer de zone sélectionnée ou de peindre : on travaille sur ce que l'on voit.
+ */
+async function freeze() {
+  if (!state.base || isNeutral(state.params)) return false;
+  const large = state.base.width * state.base.height > 6e6;
+  if (large) {
+    busy.show('Application des réglages…', { indeterminate: false });
+    await nextFrame();
+  } else {
+    state.busy = true;
+  }
+  try {
+    const out = await engine.renderFull(state.params, large ? (p) => busy.update(p, '') : undefined);
+    state.params = { ...DEFAULTS };
+    syncControls();
+    setBase(out);
+  } finally {
+    if (large) busy.hide();
+    else state.busy = false;
+  }
+  return true;
+}
+
+/** Retire la sélection avant une opération qui change la géométrie de la photo. */
+async function dropSelection() {
+  if (!state.selection) return;
+  await freeze();
+  tools.setSelection(null);
 }
 
 function applyParams(next, label) {
@@ -421,6 +463,10 @@ async function openBytes(bytes, name, filePath = null) {
     state.compare = false;
     $('#btn-compare').classList.remove('active');
     state.base = null;
+    state.selection = null;
+    state.reference = canvas;
+    engine.setMask(null);
+    tools.reset();
     view.fit = true;
     app.classList.remove('no-image');
     resizeStage();
@@ -444,6 +490,42 @@ async function openDialog() {
   if (state.busy) return;
   const file = await api.openDialog();
   if (file) await openBytes(file.data, file.name, file.path);
+}
+
+const SCAN_MESSAGES = {
+  unsupported: 'La numérisation fonctionne sous Windows uniquement.',
+  unavailable: 'Ce mode de numérisation n’est pas disponible sur cet ordinateur. Essayez l’autre mode.',
+  'no-device': 'Aucun scanner n’a répondu. Vérifiez qu’il est allumé et branché, ou essayez l’autre mode.',
+  error: 'La numérisation n’a pas abouti. Essayez l’autre mode.',
+};
+
+/** Acquisition depuis un scanner : kind = « twain » (pilote du scanner) ou « wia » (fenêtre Windows). */
+async function scan(kind) {
+  if (state.busy) return;
+  busy.show('Numérisation en cours');
+  $('#busy-detail').textContent = 'Utilisez la fenêtre de votre scanner qui vient de s’ouvrir.';
+  let result;
+  try {
+    result = await api.scan(kind);
+  } catch (error) {
+    console.error(error);
+    result = { status: 'error' };
+  } finally {
+    busy.hide();
+  }
+  if (result.status === 'ok') {
+    const now = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const name = `Numérisation ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}h${two(now.getMinutes())}.bmp`;
+    await openBytes(result.data, name, null);
+  } else if (result.status !== 'cancelled') {
+    toast(SCAN_MESSAGES[result.status] || SCAN_MESSAGES.error, { error: true });
+  }
+}
+
+function openScanDialog() {
+  if (state.busy) return;
+  $('#scan-dialog').showModal();
 }
 
 async function openFileObject(file) {
@@ -573,9 +655,10 @@ function resetCropRect() {
   requestDraw();
 }
 
-function bakeCrop() {
+async function bakeCrop() {
   const crop = state.crop;
   if (!crop) return;
+  await dropSelection();
   const { rect, angle } = crop;
   const w = Math.max(1, Math.round(rect.w));
   const h = Math.max(1, Math.round(rect.h));
@@ -590,14 +673,16 @@ function bakeCrop() {
     app.classList.remove('cropping');
     state.crop = null;
     view.fit = true;
+    state.reference = out;
     setBase(out);
     commit('Recadrage');
   }
   selectTab('reglages');
 }
 
-function transformBase(kind) {
+async function transformBase(kind) {
   if (!state.base || state.busy) return;
+  await dropSelection();
   const src = state.base;
   const quarter = kind === 'left' || kind === 'right';
   const out = makeCanvas(quarter ? src.height : src.width, quarter ? src.width : src.height);
@@ -611,9 +696,23 @@ function transformBase(kind) {
   const wasCropping = Boolean(state.crop);
   state.crop = null;
   view.fit = true;
+  state.reference = out;
   setBase(out);
   commit({ left: 'Rotation à gauche', right: 'Rotation à droite', 'flip-h': 'Miroir', 'flip-v': 'Renversement' }[kind]);
   if (wasCropping) startCrop();
+}
+
+async function cropToSelection() {
+  if (!state.base || state.busy) return;
+  const box = tools.selectionBounds();
+  if (!box) return;
+  await dropSelection();
+  const out = makeCanvas(box.w, box.h);
+  context(out).drawImage(state.base, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+  view.fit = true;
+  state.reference = out;
+  setBase(out);
+  commit('Recadrage sur la zone');
 }
 
 function setupCropInteractions() {
@@ -735,11 +834,13 @@ async function runUpscale(factor) {
   if (!state.base || state.busy) return;
   const mp = (state.base.width * state.base.height) / 1e6;
   if (mp > 3 && !window.confirm(`Cette photo est grande (${megapixels(state.base.width, state.base.height)} Mpx) : le calcul peut prendre plusieurs minutes.\n\nLancer quand même ?`)) return;
+  await dropSelection();
   const job = ai.upscale(state.base, factor, (value, message) => busy.update(value, message, { eta: true }));
   busy.show(factor === 1 ? 'Restauration des détails' : `Agrandissement ×${factor}`, { cancel: job.cancel });
   try {
     const out = await job.promise;
     busy.hide();
+    state.reference = out;
     setBase(out);
     commit(factor === 1 ? 'Restauration des détails' : `Agrandissement ×${factor}`);
     toast(factor === 1 ? 'Détails restaurés.' : `Photo agrandie : ${formatSize(out.width, out.height)}.`);
@@ -758,8 +859,21 @@ async function runColorize() {
   const job = ai.colorize(state.base, (value, message) => busy.update(value, message));
   busy.show('Colorisation de la photo', { cancel: job.cancel });
   try {
-    const out = await job.promise;
+    let out = await job.promise;
     busy.hide();
+    if (state.selection) {
+      // Seule la zone sélectionnée reçoit les couleurs.
+      const layer = makeCanvas(out.width, out.height);
+      const lctx = context(layer);
+      lctx.drawImage(out, 0, 0);
+      lctx.globalCompositeOperation = 'destination-in';
+      lctx.drawImage(state.selection.mask, 0, 0, out.width, out.height);
+      const merged = makeCanvas(out.width, out.height);
+      const mctx = context(merged);
+      mctx.drawImage(state.base, 0, 0);
+      mctx.drawImage(layer, 0, 0);
+      out = merged;
+    }
     setBase(out);
     state.params = { ...state.params, bw: false, toneAmount: 0, saturation: Math.max(0, state.params.saturation) };
     syncControls();
@@ -948,9 +1062,11 @@ function selectTab(tab) {
   state.tab = tab;
   document.querySelectorAll('.tab').forEach((button) => button.classList.toggle('active', button.dataset.tab === tab));
   document.querySelectorAll('.pane').forEach((pane) => pane.classList.toggle('active', pane.id === `pane-${tab}`));
+  app.dataset.tool = tab;
   if (!state.base) return;
   if (tab === 'cadre') startCrop();
   else stopCrop();
+  tools.tabChanged();
   requestDraw();
 }
 
@@ -1081,14 +1197,21 @@ function buildPanel() {
 
 function setupStageInteractions() {
   let pan = null;
+  viewHost.addEventListener('contextmenu', (event) => event.preventDefault());
   viewHost.addEventListener('pointerdown', (event) => {
-    if (!state.base || state.crop || event.button !== 0) return;
+    if (!state.base || state.crop || state.busy || event.button > 2) return;
+    // Clic gauche : l'outil de l'onglet (lasso, pinceau). Espace maintenu, clic droit ou molette : déplacer.
+    if (event.button === 0 && !state.spaceDown && tools.pointerDown(event)) return;
+    event.preventDefault();
     viewHost.setPointerCapture(event.pointerId);
     pan = { x: event.clientX, y: event.clientY, panX: view.panX, panY: view.panY };
     viewHost.classList.add('panning');
   });
   viewHost.addEventListener('pointermove', (event) => {
-    if (!pan) return;
+    if (!pan) {
+      tools.pointerMove(event);
+      return;
+    }
     view.panX = pan.panX + (event.clientX - pan.x) * dpr();
     view.panY = pan.panY + (event.clientY - pan.y) * dpr();
     view.fit = false;
@@ -1099,6 +1222,7 @@ function setupStageInteractions() {
   const endPan = () => {
     pan = null;
     viewHost.classList.remove('panning');
+    tools.pointerUp();
   };
   viewHost.addEventListener('pointerup', endPan);
   viewHost.addEventListener('pointercancel', endPan);
@@ -1118,7 +1242,7 @@ function setupStageInteractions() {
     { passive: false },
   );
   viewHost.addEventListener('dblclick', (event) => {
-    if (!state.base || state.crop) return;
+    if (!state.base || state.crop || tools.doubleClick()) return;
     if (view.fit) {
       const [mx, my] = pointerOffset(event);
       zoomAt(1, mx, my, 1);
@@ -1191,6 +1315,13 @@ function setBefore(on) {
 
 function setupToolbar() {
   $('#btn-open').addEventListener('click', openDialog);
+  $('#btn-scan').addEventListener('click', openScanDialog);
+  $('#btn-welcome-scan').addEventListener('click', openScanDialog);
+  $('#scan-dialog').addEventListener('close', () => {
+    const choice = $('#scan-dialog').returnValue;
+    $('#scan-dialog').returnValue = '';
+    if (choice === 'twain' || choice === 'wia') scan(choice);
+  });
   $('#btn-welcome-open').addEventListener('click', openDialog);
   $('#btn-save').addEventListener('click', openExportDialog);
   $('#btn-undo').addEventListener('click', () => restore(state.index - 1));
@@ -1216,6 +1347,10 @@ function setupToolbar() {
 
   window.addEventListener('keydown', (event) => {
     if (document.querySelector('dialog[open]')) return;
+    if (tools.keyDown(event)) {
+      event.preventDefault();
+      return;
+    }
     const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName) && event.target.type !== 'range' && event.target.type !== 'checkbox';
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
@@ -1225,6 +1360,9 @@ function setupToolbar() {
     } else if (ctrl && key === 's') {
       event.preventDefault();
       openExportDialog();
+    } else if (ctrl && key === 'd') {
+      event.preventDefault();
+      tools.replaceSelection(null, 'Désélection');
     } else if (ctrl && key === 'z' && !event.shiftKey) {
       event.preventDefault();
       restore(state.index - 1);
@@ -1235,7 +1373,13 @@ function setupToolbar() {
       return;
     } else if (event.code === 'Space') {
       event.preventDefault();
-      if (!event.repeat) setBefore(true);
+      if (state.tab === 'selection' || state.tab === 'pinceau') {
+        // Dans les outils à main levée, Espace sert à déplacer la photo.
+        state.spaceDown = true;
+        app.classList.add('space-pan');
+      } else if (!event.repeat) {
+        setBefore(true);
+      }
     } else if (key === '+' || key === '=') {
       zoomAt(1.3);
     } else if (key === '-') {
@@ -1251,9 +1395,16 @@ function setupToolbar() {
     }
   });
   window.addEventListener('keyup', (event) => {
-    if (event.code === 'Space') setBefore(false);
+    if (event.code !== 'Space') return;
+    state.spaceDown = false;
+    app.classList.remove('space-pan');
+    setBefore(false);
   });
-  window.addEventListener('blur', () => setBefore(false));
+  window.addEventListener('blur', () => {
+    state.spaceDown = false;
+    app.classList.remove('space-pan');
+    setBefore(false);
+  });
 }
 
 async function start() {
@@ -1261,9 +1412,29 @@ async function start() {
   const greeting = hour < 5 || hour >= 18 ? 'Bonsoir' : hour >= 12 ? 'Bon après-midi' : 'Bonjour';
   $('#welcome-kicker').textContent = `${greeting} Olivier,`;
 
+  tools = createTools({
+    state,
+    view,
+    stage,
+    pointerTarget: viewHost,
+    engine: () => engine,
+    dpr,
+    toast,
+    commit,
+    freeze,
+    requestDraw,
+    isNeutral,
+    afterPixels: () => {
+      schedulePresetThumbnails();
+      updateStatus();
+    },
+  });
   buildPanel();
+  tools.build(createSlider);
+  $('#btn-select-crop').addEventListener('click', cropToSelection);
   buildPresets();
   buildExportDialog();
+  app.dataset.tool = state.tab;
   setupToolbar();
   setupStageInteractions();
   setupCropInteractions();
@@ -1296,6 +1467,6 @@ async function start() {
 }
 
 // Accès pour les tests automatisés.
-window.__atelier = { state, view, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
+window.__atelier = { state, view, tools: () => tools, freeze, openBytes, produceFile, selectTab, runUpscale, runColorize, autoImprove, bakeCrop, transformBase, applyParams, DEFAULTS, PRESETS };
 
 start();

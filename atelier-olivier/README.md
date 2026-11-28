@@ -1,6 +1,6 @@
 # L'Atelier d'Olivier
 
-Logiciel de retouche photo pour Windows, simple et élégant, conçu pour Olivier Denise.
+Logiciel de retouche photo pour Windows, simple et élégant, conçu pour Olivier DENISE.
 Tout le traitement se fait sur l'ordinateur : aucune photo n'est envoyée sur Internet.
 
 ## Installation (Windows 10 ou 11, 64 bits)
@@ -21,14 +21,21 @@ Pour désinstaller : Paramètres Windows → Applications → « L'Atelier d'Oli
 | **Réglages** | Amélioration automatique en un clic · exposition, luminosité, contraste, hautes lumières, ombres, blancs, noirs · température, teinte, vibrance, saturation, nuance · netteté, clarté, réduction du bruit · vignettage, grain, fondu · noir et blanc (avec filtres rouge, jaune, vert, bleu) · virages sépia, olive, or, sélénium, cyanotype, cuivre · teinte séparée des ombres et des hautes lumières |
 | **Filtres** | 13 ambiances prêtes à l'emploi, dont la signature « Huile d'olive » |
 | **Recadrer** | Recadrage libre ou au format (carré, 4:3, 3:2, 16:9, A4), redressement de l'horizon, rotations et miroirs |
+| **Sélection** | Lasso à main levée · lasso par points (un clic par point) · rectangle · ovale · ajout / retrait de zones · contour progressif · inversion · recadrage sur la zone. Une fois une zone sélectionnée, les réglages, les filtres, le pinceau et la colorisation n'agissent que sur elle |
+| **Pinceau** | Peindre · coloriser à la main (la couleur se dépose en gardant les détails) · noir et blanc · éclaircir · assombrir · raviver · adoucir · gomme (retrouve la photo d'origine) · palette de 24 couleurs, couleur sur mesure, pipette · taille, dureté et opacité · application à toute la zone sélectionnée |
 | **Magie** | Amélioration de la définition par IA (restauration, agrandissement ×2 et ×4) · colorisation automatique des photos noir et blanc |
+
+**Numériser** (barre du haut) : acquisition depuis un scanner, soit par son pilote **TWAIN**,
+soit par la fenêtre de numérisation de Windows (WIA).
 
 Formats lus : JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF, HEIC/HEIF (iPhone), SVG, ICO.
 Formats enregistrés : **JPEG, PNG, PDF, WebP, TIFF, AVIF, BMP, GIF**, avec choix de la qualité et de la taille.
 
 Raccourcis : `Ctrl+O` ouvrir · `Ctrl+S` enregistrer · `Ctrl+Z` / `Ctrl+Y` annuler / rétablir ·
-`Espace` (maintenu) voir l'original · molette pour zoomer · double-clic pour passer à 100 % ·
-double-clic sur un curseur pour le remettre à zéro. On peut aussi glisser-déposer une photo
+`Ctrl+D` désélectionner · `Espace` (maintenu) voir l'original, ou déplacer la photo dans les
+onglets Sélection et Pinceau · molette pour zoomer · double-clic pour passer à 100 % ·
+double-clic sur un curseur pour le remettre à zéro · `Alt` + clic avec le pinceau pour prélever
+une couleur. On peut aussi glisser-déposer une photo
 dans la fenêtre ou la coller depuis le presse-papiers.
 
 ## Pour les curieux : fabriquer l'installateur
@@ -40,9 +47,13 @@ npm install
 pip install torch onnx onnxruntime numpy
 python scripts/convert_models.py   # télécharge et convertit les deux modèles dans models/
 npm start                          # lance l'atelier en développement
-npm test                           # test de bout en bout (ouverture, exports, recadrage, IA)
+npm test                           # test de bout en bout (ouverture, exports, recadrage, IA, sélection, pinceau)
 npm run dist                       # crée release/Atelier-Olivier-Installation.exe
 ```
+
+Le programme TWAIN se recompile avec MinGW :
+`i686-w64-mingw32-gcc -O2 -municode -mwindows -static -s -o bin/twain-scan.exe native/twain-scan.c`
+(un exemplaire déjà compilé est fourni dans `bin/`).
 
 Sous Windows `npm run dist` fonctionne tel quel ; sous Linux ou macOS il faut `wine` (utilisé
 par electron-builder pour finaliser l'installateur).
@@ -53,6 +64,8 @@ Organisation du code :
 - `src/engine.js` — moteur de rendu WebGL2 (réglages en temps réel, export par tuiles) ;
 - `src/params.js` — réglages, filtres et amélioration automatique ;
 - `src/codecs.js`, `src/codec-worker.js` — lecture et écriture des formats d'image ;
+- `src/tools.js` — sélection (lassos) et pinceau ;
+- `native/twain-scan.c` — petit programme d'acquisition TWAIN (compilé dans `bin/twain-scan.exe`) ;
 - `src/ai.js`, `src/ai-worker.js` — super-résolution et colorisation (ONNX Runtime Web) ;
 - `src/app.js`, `src/index.html`, `src/styles.css` — interface.
 

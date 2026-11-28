@@ -19,15 +19,19 @@
       </button>
 
       <nav class="toolbar" aria-label="Actions principales">
-        <button class="tool" id="btn-open" type="button" title="Ouvrir une photo (Ctrl+O)">
+        <button class="tool keep-label" id="btn-open" type="button" title="Ouvrir une photo (Ctrl+O)">
           <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span>Ouvrir</span>
         </button>
-        <button class="tool needs-image" id="btn-undo" type="button" title="Annuler (Ctrl+Z)">
+        <button class="tool keep-label" id="btn-scan" type="button" title="Numériser un document ou une photo avec un scanner">
+          <svg viewBox="0 0 24 24"><path d="M4 13V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6"/><path d="M2 13h20v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/><path d="M6 16h.01M10 16h8"/></svg>
+          <span>Numériser</span>
+        </button>
+        <button class="tool keep-label needs-image" id="btn-undo" type="button" title="Annuler (Ctrl+Z)">
           <svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-1" transform="translate(0 -5)"/></svg>
           <span>Annuler</span>
         </button>
-        <button class="tool needs-image" id="btn-redo" type="button" title="Rétablir (Ctrl+Y)">
+        <button class="tool keep-label needs-image" id="btn-redo" type="button" title="Rétablir (Ctrl+Y)">
           <svg viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12h1" transform="translate(0 -5)"/></svg>
           <span>Rétablir</span>
         </button>
@@ -70,6 +74,19 @@
           <span class="compare-tag right">Après</span>
         </div>
         <div class="before-badge" id="before-badge" hidden>Avant retouche</div>
+        <svg class="selection-layer" id="selection-layer" aria-hidden="true">
+          <g id="selection-g">
+            <path id="selection-path" class="ants ants-light" fill-rule="evenodd" d=""/>
+            <path id="selection-path-dark" class="ants ants-dark" fill-rule="evenodd" d=""/>
+            <path id="lasso-live" class="lasso-live" d=""/>
+            <circle id="lasso-start" class="lasso-start" r="5" style="display:none"/>
+          </g>
+        </svg>
+        <div class="brush-cursor" id="brush-cursor" hidden></div>
+        <div class="selection-chip" id="selection-chip" hidden>
+          <span>Zone sélectionnée : réglages et pinceau n’agissent que sur elle</span>
+          <button type="button" title="Retirer la sélection (Ctrl+D)">Désélectionner</button>
+        </div>
         <div class="crop-layer" id="crop-layer" hidden>
           <div class="crop-box" id="crop-box">
             <div class="crop-grid"></div>
@@ -94,13 +111,17 @@
               <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
               <span>Choisir une photo</span>
             </button>
+            <button class="ghost large" id="btn-welcome-scan" type="button">
+              <svg viewBox="0 0 24 24"><path d="M4 13V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6"/><path d="M2 13h20v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/><path d="M6 16h.01M10 16h8"/></svg>
+              <span>Numériser</span>
+            </button>
             <ul class="welcome-points">
-              <li><strong>Retoucher</strong>lumière, couleurs, netteté, recadrage</li>
+              <li><strong>Retoucher</strong>lumière, couleurs, lasso, pinceau, recadrage</li>
               <li><strong>Sublimer</strong>définition augmentée et colorisation automatique</li>
               <li><strong>Enregistrer</strong>JPEG, PNG, PDF, TIFF, WebP et plus</li>
             </ul>
           </div>
-          <p class="welcome-signature">Un atelier taillé sur mesure pour Olivier Denise</p>
+          <p class="welcome-signature">Un atelier taillé sur mesure pour Olivier DENISE</p>
         </div>
 
         <div class="drop-hint" id="drop-hint" hidden><span>Déposez la photo pour l’ouvrir</span></div>
@@ -124,6 +145,8 @@
           <button class="tab active" data-tab="reglages" type="button" role="tab">Réglages</button>
           <button class="tab" data-tab="filtres" type="button" role="tab">Filtres</button>
           <button class="tab" data-tab="cadre" type="button" role="tab">Recadrer</button>
+          <button class="tab" data-tab="selection" type="button" role="tab">Sélection</button>
+          <button class="tab" data-tab="pinceau" type="button" role="tab">Pinceau</button>
           <button class="tab" data-tab="magie" type="button" role="tab">Magie</button>
         </div>
 
@@ -186,6 +209,62 @@
             <p class="field-help">Faites glisser les poignées sur la photo pour recadrer. Le curseur redresse l’horizon.</p>
           </div>
 
+          <div class="pane" id="pane-selection">
+            <p class="pane-intro">Entourez une zone de la photo. Ensuite, les réglages, les filtres, le pinceau et la colorisation n’agissent que sur cette zone.</p>
+            <p class="field-label">Outil</p>
+            <div class="button-grid four" id="selection-tools">
+              <button class="ghost tall" data-tool="lasso" type="button" title="Lasso à main levée"><svg viewBox="0 0 24 24"><path d="M12 4c5 0 9 2.500 9 6s-4 6-9 6-9-2.500-9-6 4-6 9-6z"/><path d="M7 15c-1.500 1-1.500 3 .5 3s2 2 0 3"/></svg><span>Lasso</span></button>
+              <button class="ghost tall" data-tool="polygone" type="button" title="Lasso par points : un clic par point"><svg viewBox="0 0 24 24"><path d="M5 6l9-2 6 7-4 9-10-2z"/><circle cx="5" cy="6" r="1.300"/><circle cx="14" cy="4" r="1.300"/><circle cx="20" cy="11" r="1.300"/><circle cx="16" cy="20" r="1.300"/><circle cx="6" cy="18" r="1.300"/></svg><span>Par points</span></button>
+              <button class="ghost tall" data-tool="rectangle" type="button" title="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1" stroke-dasharray="3 2.500"/></svg><span>Rectangle</span></button>
+              <button class="ghost tall" data-tool="ellipse" type="button" title="Ovale"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.500" ry="6.500" stroke-dasharray="3 2.500"/></svg><span>Ovale</span></button>
+            </div>
+            <p class="field-help tight" id="selection-hint"></p>
+
+            <p class="field-label">Chaque nouveau tracé…</p>
+            <div class="chips" id="selection-modes">
+              <button class="chip" data-mode="new" type="button">remplace la zone</button>
+              <button class="chip" data-mode="add" type="button" title="Ou maintenir Maj en traçant">s’ajoute</button>
+              <button class="chip" data-mode="sub" type="button" title="Ou maintenir Alt en traçant">se retranche</button>
+            </div>
+
+            <div id="feather-slider" class="spaced"></div>
+
+            <div class="stack">
+              <button class="ghost wide" id="btn-select-invert" type="button"><strong>Inverser la sélection</strong><span>tout sauf la zone</span></button>
+              <button class="ghost wide" id="btn-select-crop" type="button"><strong>Recadrer sur la zone</strong><span>ne garder qu’elle</span></button>
+              <button class="ghost wide" id="btn-select-all" type="button"><strong>Tout sélectionner</strong><span></span></button>
+              <button class="ghost wide" id="btn-select-none" type="button"><strong>Désélectionner</strong><span>Ctrl+D</span></button>
+            </div>
+            <p class="field-help">Pour déplacer la photo pendant un tracé : maintenez la barre d’espace, ou utilisez le clic droit. La molette zoome.</p>
+          </div>
+
+          <div class="pane" id="pane-pinceau">
+            <p class="pane-intro">Peignez directement sur la photo. Si une zone est sélectionnée, le pinceau n’en déborde pas.</p>
+            <p class="field-label">Effet du pinceau</p>
+            <div class="mode-grid" id="brush-modes"></div>
+
+            <div id="brush-color-block">
+              <p class="field-label">Couleur</p>
+              <div class="color-row">
+                <span class="swatch current" id="brush-current"></span>
+                <label class="ghost color-pick" title="Choisir une couleur sur mesure">
+                  <input type="color" id="brush-color" value="#b3423a">
+                  <span>Autre…</span>
+                </label>
+                <button class="ghost" id="btn-pipette" type="button" title="Prélever une couleur dans la photo (ou Alt + clic)">
+                  <svg viewBox="0 0 24 24"><path d="m14 6 4 4M12 8l-8 8v4h4l8-8"/><path d="m13 5 2-2 6 6-2 2"/></svg>
+                  <span>Pipette</span>
+                </button>
+              </div>
+              <div class="palette" id="brush-palette"></div>
+            </div>
+
+            <div id="brush-sliders" class="spaced"></div>
+
+            <button class="ghost wide center" id="btn-brush-fill" type="button"><span>Appliquer à toute la photo</span></button>
+            <p class="field-help">« Coloriser » dépose la couleur en conservant les détails : idéal pour colorier à la main une photo noir et blanc. Chaque trait s’annule avec Ctrl+Z.</p>
+          </div>
+
           <div class="pane" id="pane-magie">
             <div class="card">
               <h3>Améliorer la définition</h3>
@@ -216,7 +295,7 @@
       <span id="status-size"></span>
       <span id="status-zoom"></span>
       <span class="status-spacer"></span>
-      <span class="status-signature">Fait avec affection pour Olivier Denise</span>
+      <span class="status-signature">Fait avec affection pour Olivier DENISE</span>
     </footer>
   </div>
 
@@ -256,12 +335,32 @@
     </form>
   </dialog>
 
+  <dialog id="scan-dialog" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Numériser avec un scanner</h2>
+      <p class="dialog-lead">Allumez le scanner, placez le document, puis choisissez comment lancer la numérisation.</p>
+      <div class="choice-grid">
+        <button class="choice" value="twain" type="submit">
+          <strong>Pilote du scanner (TWAIN)</strong>
+          <span>Ouvre le logiciel fourni avec votre scanner, avec tous ses réglages.</span>
+        </button>
+        <button class="choice" value="wia" type="submit">
+          <strong>Numérisation Windows (WIA)</strong>
+          <span>La fenêtre de numérisation standard de Windows. À essayer si le premier choix ne trouve pas le scanner.</span>
+        </button>
+      </div>
+      <div class="dialog-actions">
+        <button class="ghost" value="cancel" type="submit">Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="about-dialog" class="dialog about">
     <form method="dialog" class="dialog-body">
       <img src="assets/logo.svg" alt="" width="84" height="84">
       <h2>L’Atelier d’Olivier</h2>
       <p class="about-version" id="about-version"></p>
-      <p class="about-dedication">Imaginé et assemblé tout spécialement pour <strong>Olivier Denise</strong>.<br>Que chaque photo y trouve sa plus belle lumière.</p>
+      <p class="about-dedication">Imaginé et assemblé tout spécialement pour <strong>Olivier DENISE</strong>.<br>Que chaque photo y trouve sa plus belle lumière.</p>
       <p class="about-credits">Construit avec des briques libres : Electron, ONNX Runtime, Real-ESRGAN (X. Wang et al.), Colorization (R. Zhang et al.), pdf-lib, UTIF, gifenc, libheif, libavif, polices Fraunces et Inter.</p>
       <div class="dialog-actions center">
         <button class="primary" value="ok" type="submit">Retour à l’atelier</button>

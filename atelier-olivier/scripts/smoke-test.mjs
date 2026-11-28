@@ -110,6 +110,44 @@ check('agrandissement ×2', (await size()) === '600x400', await size());
 await page.evaluate(() => window.__atelier.runColorize());
 check('colorisation', (await size()) === '600x400' && (await page.evaluate(() => window.__atelier.state.history.at(-1).label)) === 'Colorisation');
 
+// 5. Sélection (lasso) et pinceau : l'effet reste dans la zone choisie.
+const pixels = () =>
+  page.evaluate(() => {
+    const base = window.__atelier.state.base;
+    const ctx = base.getContext('2d', { willReadFrequently: true });
+    const at = (x) => Array.from(ctx.getImageData(x, 20, 1, 1).data.slice(0, 3));
+    return { left: at(20), right: at(base.width - 20) };
+  });
+await page.evaluate(async () => {
+  const atelier = window.__atelier;
+  const tools = atelier.tools();
+  const { width, height } = atelier.state.base;
+  // Créer une sélection fige d'abord les réglages en cours dans la photo.
+  await tools.replaceSelection(tools.combine([[0, 0], [width / 2, 0], [width / 2, height], [0, height]], 'new'), 'Sélection');
+});
+const before = await pixels();
+await page.evaluate(async () => {
+  const tools = window.__atelier.tools();
+  Object.assign(tools.settings, { brushMode: 'peindre', color: '#ff0000', opacity: 100 });
+  await tools.fillWithBrush();
+});
+const painted = await pixels();
+check('pinceau limité à la sélection', painted.left[0] > 240 && painted.left[1] < 15 && painted.right.join() === before.right.join(), JSON.stringify(painted));
+await page.evaluate(async () => {
+  const atelier = window.__atelier;
+  atelier.applyParams({ ...atelier.DEFAULTS, bw: true }, 'Noir et blanc');
+  await atelier.freeze();
+});
+const frozen = await pixels();
+check('réglages limités à la sélection', frozen.left[0] === frozen.left[1] && frozen.left[1] === frozen.left[2] && frozen.right.join() === before.right.join(), JSON.stringify(frozen));
+await page.evaluate(() => window.__atelier.tools().replaceSelection(null, 'Désélection'));
+check('désélection', await page.evaluate(() => window.__atelier.state.selection === null));
+if (process.platform !== 'win32') {
+  // Sous Windows, cet appel ouvrirait la vraie fenêtre du scanner : on ne le teste qu'ailleurs.
+  const scan = await page.evaluate(() => window.atelier.scan('twain'));
+  check('numérisation indisponible hors Windows', scan.status === 'unsupported', scan.status);
+}
+
 check('aucune erreur dans la console', errors.length === 0, errors.join(' | '));
 await page.evaluate(() => window.atelier.setDirty(false));
 await close();

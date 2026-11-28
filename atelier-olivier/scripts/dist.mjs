@@ -17,10 +17,13 @@ await build({
   config: {
     appId: 'fr.denise.atelier-olivier',
     productName: 'Atelier Olivier',
-    copyright: 'Fait avec affection pour Olivier Denise',
+    copyright: 'Fait avec affection pour Olivier DENISE',
     directories: { output: 'release', buildResources: 'build' },
     files: ['main.js', 'preload.js', 'package.json', 'dist/**/*', 'build/icon.png'],
-    extraResources: [{ from: 'models', to: 'models', filter: ['*.onnx'] }],
+    extraResources: [
+      { from: 'models', to: 'models', filter: ['*.onnx'] },
+      { from: 'bin', to: 'bin', filter: ['*.exe'] },
+    ],
     electronLanguages: ['fr', 'en-US'],
     compression: 'maximum',
     win: { icon: 'build/icon.ico', legalTrademarks: "L'Atelier d'Olivier" },

@@ -19,6 +19,8 @@ uniform float uSigma;
 uniform int uMode;        // 0 = affichage, 1 = export (alpha droit)
 uniform float uSplit;     // position du séparateur avant/après (px écran), -1 = aucun
 uniform int uBypass;      // 1 = image d'origine, sans réglages
+uniform sampler2D uMask;  // zone sélectionnée (canal alpha), sur toute l'image
+uniform int uUseMask;
 
 uniform vec3 uGain;
 uniform float uShoulder;
@@ -199,7 +201,12 @@ void main() {
   vec2 p = (uFragToImg * vec3(gl_FragCoord.xy, 1.0)).xy;
   vec4 src = sampleSrc(p);
   bool original = uBypass == 1 || (uSplit >= 0.0 && gl_FragCoord.x < uSplit);
-  vec3 c = original ? src.rgb : develop(p, src.rgb);
+  vec3 c = src.rgb;
+  if (!original) {
+    // Avec une sélection, les réglages ne touchent que la zone choisie.
+    float amount = uUseMask == 1 ? texture(uMask, p / uImgSize).a : 1.0;
+    if (amount > 0.0) c = mix(src.rgb, develop(p, src.rgb), amount);
+  }
 
   if (uMode == 1) {
     outColor = vec4(c, src.a);
@@ -319,6 +326,7 @@ export class Engine {
     try {
       this.init();
       if (this.image) this.setImage(this.image);
+      if (this.maskSource) this.setMask(this.maskSource);
     } catch (error) {
       console.warn('Réinitialisation graphique impossible', error);
       this.ready = false;
@@ -367,6 +375,7 @@ export class Engine {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.srcTex = null;
     this.lowTex = null;
+    this.maskTex = null;
     this.fbo = gl.createFramebuffer();
     this.targets = new Map();
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -461,9 +470,23 @@ export class Engine {
       ctx.drawImage(image, 0, 0, source.width, source.height);
     }
     this.srcTex = this.texture(source, { mipmaps: true });
+    this.texWidth = source.width;
+    this.texHeight = source.height;
+    this.lowTex = null;
+    this.refreshLow();
+  }
 
-    // Version très floue de l'image entière : sert à la clarté et aux ombres / hautes lumières.
-    const lowScale = LOW_SIZE / longSide;
+  /** Remplace la référence à l'image sans la renvoyer à la carte graphique (contenu identique). */
+  adoptImage(image) {
+    this.image = image;
+  }
+
+  /** Version très floue de l'image entière : sert à la clarté et aux ombres / hautes lumières. */
+  refreshLow() {
+    const gl = this.gl;
+    const image = this.image;
+    if (this.lowTex) gl.deleteTexture(this.lowTex);
+    const lowScale = LOW_SIZE / Math.max(image.width, image.height);
     const lw = Math.max(2, Math.round(image.width * lowScale));
     const lh = Math.max(2, Math.round(image.height * lowScale));
     const small = document.createElement('canvas');
@@ -471,7 +494,7 @@ export class Engine {
     small.height = lh;
     const sctx = small.getContext('2d');
     sctx.imageSmoothingQuality = 'high';
-    sctx.drawImage(source, 0, 0, lw, lh);
+    sctx.drawImage(image, 0, 0, lw, lh);
     const smallTex = this.texture(small);
     const sigma = LOW_SIZE * 0.03;
     gl.useProgram(this.blur.program);
@@ -495,6 +518,56 @@ export class Engine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  /**
+   * Renvoie à la carte graphique une zone de l'image modifiée sur place (coups de pinceau).
+   * Les versions réduites de la texture (mipmaps) sont mises à jour sur la seule zone touchée :
+   * les recalculer en entier à chaque mouvement serait bien trop lent sur une grande photo.
+   */
+  updateRegion(x, y, w, h) {
+    if (!this.isHealthy() || w <= 0 || h <= 0) return;
+    const gl = this.gl;
+    const ictx = this.image.getContext('2d', { willReadFrequently: true });
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    if (!this.patch) this.patch = document.createElement('canvas');
+    let lw = this.texWidth;
+    let lh = this.texHeight;
+    for (let level = 0; ; level++) {
+      const kx = lw / this.width;
+      const ky = lh / this.height;
+      if (kx === 1 && ky === 1) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, ictx.getImageData(x, y, w, h).data);
+      } else {
+        const dx = Math.max(0, Math.floor(x * kx) - 1);
+        const dy = Math.max(0, Math.floor(y * ky) - 1);
+        const dw = Math.min(lw, Math.ceil((x + w) * kx) + 1) - dx;
+        const dh = Math.min(lh, Math.ceil((y + h) * ky) + 1) - dy;
+        const patch = this.patch;
+        if (patch.width < dw || patch.height < dh) {
+          patch.width = Math.max(patch.width, dw);
+          patch.height = Math.max(patch.height, dh);
+        }
+        const pctx = patch.getContext('2d', { willReadFrequently: true });
+        pctx.imageSmoothingQuality = 'high';
+        pctx.clearRect(0, 0, dw, dh);
+        pctx.drawImage(this.image, dx / kx, dy / ky, dw / kx, dh / ky, 0, 0, dw, dh);
+        gl.texSubImage2D(gl.TEXTURE_2D, level, dx, dy, dw, dh, gl.RGBA, gl.UNSIGNED_BYTE, pctx.getImageData(0, 0, dw, dh).data);
+      }
+      if (lw === 1 && lh === 1) break;
+      lw = Math.max(1, lw >> 1);
+      lh = Math.max(1, lh >> 1);
+    }
+  }
+
+  /** Zone sélectionnée : canvas dont le canal alpha vaut 1 là où les réglages s'appliquent (null = partout). */
+  setMask(canvas) {
+    this.maskSource = canvas || null;
+    if (!this.isHealthy()) return;
+    const gl = this.gl;
+    if (this.maskTex) gl.deleteTexture(this.maskTex);
+    this.maskTex = canvas ? this.texture(canvas) : null;
+  }
+
   setUniforms(params, { matrix, footprint, mode, split = -1, bypass = false, srcRect }) {
     const gl = this.gl;
     const u = this.develop.uniforms;
@@ -504,6 +577,10 @@ export class Engine {
     gl.uniform1i(u.uLow, 1);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lowTex);
+    gl.uniform1i(u.uMask, 2);
+    gl.uniform1i(u.uUseMask, this.maskTex ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex || this.lowTex);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform2f(u.uImgSize, this.width, this.height);
     gl.uniform4f(u.uSrcRect, ...(srcRect || [0, 0, this.width, this.height]));

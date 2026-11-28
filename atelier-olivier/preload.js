@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('atelier', {
   writeFile: (filePath, data) => ipcRenderer.invoke('file:write', filePath, data),
   showInFolder: (filePath) => ipcRenderer.invoke('shell:show', filePath),
   defaultDir: () => ipcRenderer.invoke('app:default-dir'),
+  scan: (kind) => ipcRenderer.invoke('scan:acquire', kind),
   setDirty: (dirty) => ipcRenderer.send('app:dirty', dirty),
   pathForFile: (file) => {
     try {

@@ -1,5 +1,6 @@
 // L'Atelier d'Olivier — processus principal Electron.
-const { app, BrowserWindow, ipcMain, dialog, protocol, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, shell, Menu, screen } = require('electron');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -86,12 +87,104 @@ async function readImageFile(filePath) {
   return { path: filePath, name: path.basename(filePath), data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
 }
 
+// --- Taille et position de la fenêtre, mémorisées d'une session à l'autre -------------------
+const windowStatePath = () => path.join(app.getPath('userData'), 'fenetre.json');
+
+function loadWindowState() {
+  const area = screen.getPrimaryDisplay().workArea;
+  // Par défaut : une fenêtre confortable mais pas plein écran, centrée, que l'on peut réduire.
+  const fallback = {
+    width: Math.min(1440, Math.round(area.width * 0.86)),
+    height: Math.min(920, Math.round(area.height * 0.88)),
+    maximized: false,
+  };
+  try {
+    const saved = JSON.parse(fs.readFileSync(windowStatePath(), 'utf8'));
+    const { x, y, width, height } = saved;
+    if (![x, y, width, height].every(Number.isFinite)) return fallback;
+    // On ne restaure la position que si la fenêtre reste visible sur un écran branché.
+    const visible = screen.getAllDisplays().some((display) => {
+      const a = display.workArea;
+      return x + width > a.x + 80 && x < a.x + a.width - 80 && y >= a.y - 10 && y < a.y + a.height - 80;
+    });
+    return visible ? { x, y, width, height, maximized: Boolean(saved.maximized) } : { ...fallback, maximized: Boolean(saved.maximized) };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) return;
+  try {
+    fs.writeFileSync(windowStatePath(), JSON.stringify({ ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() }));
+  } catch {
+    /* sans gravité : la fenêtre reprendra sa taille par défaut */
+  }
+}
+
+// --- Numérisation (scanner) -------------------------------------------------------------------
+// TWAIN : petit programme 32 bits fourni avec l'atelier (native/twain-scan.c), qui ouvre le
+// pilote du scanner. WIA : fenêtre de numérisation standard de Windows, pilotée par PowerShell.
+const WIA_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+try { $dialog = New-Object -ComObject WIA.CommonDialog } catch { exit 3 }
+try {
+  $image = $dialog.ShowAcquireImage(1, 0, 131072, '{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}', $false, $true, $false)
+} catch {
+  if ("$($_.Exception.Message) $($_.Exception.InnerException.Message)" -match '80210015') { exit 4 }
+  exit 5
+}
+if ($null -eq $image) { exit 2 }
+try { $image.SaveFile($env:ATELIER_SCAN_OUT) } catch { exit 6 }
+exit 0
+`;
+
+function runAndWait(command, args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: 'ignore' });
+    child.on('error', () => resolve(-1));
+    child.on('exit', (code) => resolve(code === null ? -1 : code));
+  });
+}
+
+async function acquireFromScanner(kind) {
+  if (process.platform !== 'win32') return { status: 'unsupported' };
+  const output = path.join(app.getPath('temp'), `atelier-numerisation-${Date.now()}.bmp`);
+  try {
+    let code;
+    if (kind === 'twain') {
+      const helper = path.join(app.isPackaged ? process.resourcesPath : __dirname, 'bin', 'twain-scan.exe');
+      code = fs.existsSync(helper) ? await runAndWait(helper, [output]) : 3;
+    } else {
+      const encoded = Buffer.from(WIA_SCRIPT, 'utf16le').toString('base64');
+      code = await runAndWait(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        { ATELIER_SCAN_OUT: output },
+      );
+    }
+    if (code === 0 && fs.existsSync(output)) {
+      const data = await fsp.readFile(output);
+      return { status: 'ok', data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) };
+    }
+    if (code === 2) return { status: 'cancelled' };
+    if (code === 3 || code === -1) return { status: 'unavailable' };
+    if (code === 4) return { status: 'no-device' };
+    return { status: 'error', code };
+  } finally {
+    fsp.rm(output, { force: true }).catch(() => {});
+  }
+}
+
 function createWindow() {
+  const saved = loadWindowState();
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1020,
-    minHeight: 660,
+    x: saved.x,
+    y: saved.y,
+    width: saved.width,
+    height: saved.height,
+    minWidth: 720,
+    minHeight: 480,
     show: false,
     title: APP_TITLE,
     backgroundColor: '#14170f',
@@ -108,7 +201,7 @@ function createWindow() {
 
   const reveal = () => {
     if (!mainWindow || mainWindow.isVisible()) return;
-    mainWindow.maximize();
+    if (saved.maximized) mainWindow.maximize();
     mainWindow.show();
   };
   mainWindow.once('ready-to-show', reveal);
@@ -122,6 +215,7 @@ function createWindow() {
   });
 
   mainWindow.on('close', (event) => {
+    saveWindowState();
     if (!hasUnsavedChanges) return;
     const choice = dialog.showMessageBoxSync(mainWindow, {
       type: 'question',
@@ -197,6 +291,8 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:default-dir', () => app.getPath('pictures'));
+
+  ipcMain.handle('scan:acquire', (_event, kind) => acquireFromScanner(kind === 'wia' ? 'wia' : 'twain'));
 }
 
 if (!app.requestSingleInstanceLock()) {
