@@ -29,9 +29,46 @@ let mainWindow = null;
 let hasUnsavedChanges = false;
 const approvedSavePaths = new Set();
 
-// Filet de sécurité : sur un ordinateur sans accélération graphique utilisable,
-// l'affichage WebGL bascule sur un rendu logiciel au lieu d'échouer.
+// --- Mode d'affichage -----------------------------------------------------------------------
+// Par défaut l'atelier dessine avec la carte graphique. Si celle-ci (ou son pilote) ne convient
+// pas — carte ancienne, pilote trop vieux, bureau à distance... — l'interface le signale et
+// l'atelier redémarre tout seul en « mode de compatibilité » : le dessin est alors calculé par
+// le processeur (SwiftShader), un peu plus lentement mais sur n'importe quel ordinateur.
+const renderModePath = () => path.join(app.getPath('userData'), 'affichage.json');
+const SIMULATED_GPU_FAILURE = process.argv.includes('--simuler-panne-graphique'); // pour les tests
+
+function readRenderMode() {
+  try {
+    return JSON.parse(fs.readFileSync(renderModePath(), 'utf8')).mode === 'logiciel' ? 'logiciel' : 'materiel';
+  } catch {
+    return 'materiel';
+  }
+}
+
+function writeRenderMode(mode, reason = '') {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(renderModePath(), JSON.stringify({ mode, raison: String(reason).slice(0, 2000), date: new Date().toISOString() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const renderMode = readRenderMode();
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+if (renderMode === 'logiciel') {
+  app.commandLine.appendSwitch('use-gl', 'angle');
+  app.commandLine.appendSwitch('use-angle', 'swiftshader');
+}
+
+function restartWithRenderMode(mode, reason) {
+  if (!writeRenderMode(mode, reason)) return false;
+  hasUnsavedChanges = false;
+  app.relaunch();
+  app.exit(0);
+  return true;
+}
 
 // Un schéma « app:// » sécurisé permet l'isolation d'origine (COOP/COEP),
 // indispensable au calcul multi-cœur des modèles IA (WebAssembly threads).
@@ -242,7 +279,13 @@ function registerIpc() {
     version: app.getVersion(),
     initialFile: findImageArgument(process.argv),
     platform: process.platform,
+    renderMode,
+    simulatedGpuFailure: SIMULATED_GPU_FAILURE && renderMode !== 'logiciel',
   }));
+
+  // L'interface n'a pas pu utiliser la carte graphique : on repart en mode de compatibilité.
+  ipcMain.handle('display:use-software', (_event, reason) => renderMode !== 'logiciel' && restartWithRenderMode('logiciel', reason));
+  ipcMain.handle('display:use-hardware', () => renderMode === 'logiciel' && restartWithRenderMode('materiel'));
 
   ipcMain.handle('dialog:open', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {

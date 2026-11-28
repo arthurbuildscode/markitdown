@@ -794,3 +794,7 @@ select:focus-visible, input[type='number']:focus-visible, button:focus-visible {
 .brush-filter.signature span { color: var(--gold); font-family: var(--serif); font-style: italic; font-size: 12px; }
 .brush-filter.active span { color: var(--olive-strong); }
 #pane-pinceau .field-help.tight { min-height: 0; margin: -2px 0 0; }
+
+.about-display { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.link { background: none; border: 0; padding: 0; color: var(--olive-strong); text-decoration: underline; font-size: 12px; }
+.welcome-error { margin: -12px auto 20px; max-width: 460px; color: var(--danger); font-size: 12px; user-select: text; overflow-wrap: anywhere; }

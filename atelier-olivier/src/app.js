@@ -1408,6 +1408,33 @@ function setupToolbar() {
   });
 }
 
+/**
+ * Vérifie sur une image témoin que la carte graphique calcule juste : sans réglage l'image doit
+ * ressortir inchangée, et en noir et blanc elle doit être grise. Un pilote défaillant est ainsi
+ * détecté dès le démarrage (l'atelier passe alors en mode de compatibilité).
+ */
+function displaySelfTest(target) {
+  const probe = makeCanvas(8, 8);
+  const ctx = context(probe);
+  const colors = ['#c0452c', '#5b8fd0', '#e8d6a0', '#3a5a22'];
+  colors.forEach((color, i) => {
+    ctx.fillStyle = color;
+    ctx.fillRect((i % 2) * 4, Math.floor(i / 2) * 4, 4, 4);
+  });
+  const expected = ctx.getImageData(0, 0, 8, 8).data;
+  target.setImage(probe);
+  const same = target.renderTile({ ...DEFAULTS }, probe, 0, 0, 8, 8, { useMask: false });
+  const gray = target.renderTile({ ...DEFAULTS, bw: true }, probe, 0, 0, 8, 8, { useMask: false });
+  target.image = null;
+  for (let i = 0; i < expected.length; i += 4) {
+    const identical = [0, 1, 2].every((c) => Math.abs(same[i + c] - expected[i + c]) <= 2);
+    const neutral = Math.abs(gray[i] - gray[i + 1]) <= 2 && Math.abs(gray[i + 1] - gray[i + 2]) <= 2;
+    if (!identical || !neutral) {
+      throw new Error(`Calcul graphique incorrect (attendu ${Array.from(expected.slice(i, i + 3))}, obtenu ${Array.from(same.slice(i, i + 3))} / ${Array.from(gray.slice(i, i + 3))})`);
+    }
+  }
+}
+
 async function start() {
   const hour = new Date().getHours();
   const greeting = hour < 5 || hour >= 18 ? 'Bonsoir' : hour >= 12 ? 'Bon après-midi' : 'Bonjour';
@@ -1441,8 +1468,17 @@ async function start() {
   setupCropInteractions();
   refreshHistoryUi();
 
+  const info = await api.info();
+  $('#about-version').textContent = `Version ${info.version}`;
+  $('#about-display').textContent =
+    info.renderMode === 'logiciel' ? 'Affichage : mode de compatibilité (sans la carte graphique)' : 'Affichage : accéléré par la carte graphique';
+  $('#btn-display-hardware').hidden = info.renderMode !== 'logiciel';
+  $('#btn-display-hardware').addEventListener('click', () => api.useHardwareDisplay());
+
   try {
+    if (info.simulatedGpuFailure) throw new Error('Panne graphique simulée');
     engine = new Engine(viewHost);
+    displaySelfTest(engine);
     engine.onContextRestored = () => {
       schedulePresetThumbnails();
       requestDraw();
@@ -1450,13 +1486,23 @@ async function start() {
     resizeStage();
   } catch (error) {
     console.error(error);
-    $('.welcome-lead').textContent = 'Cet ordinateur ne permet pas l’affichage accéléré (WebGL 2) nécessaire à l’atelier. Mettez à jour le pilote de la carte graphique puis relancez.';
+    const detail = String(error && error.message ? error.message : error);
     $('#btn-welcome-open').disabled = true;
+    $('#btn-welcome-scan').disabled = true;
+    if (info.renderMode !== 'logiciel') {
+      // La carte graphique ne convient pas : l'atelier redémarre de lui-même en mode de compatibilité.
+      $('.welcome-lead').textContent = 'Adaptation à la carte graphique de cet ordinateur… L’atelier redémarre dans un instant.';
+      const restarted = await api.useSoftwareDisplay(detail);
+      if (restarted !== false) return;
+    }
+    $('.welcome-lead').textContent = 'L’atelier n’arrive pas à démarrer son affichage sur cet ordinateur, même en mode de compatibilité.';
+    const note = document.createElement('p');
+    note.className = 'welcome-error';
+    note.textContent = `Détail technique à transmettre : ${detail.slice(0, 300)}`;
+    $('.welcome-lead').after(note);
     return;
   }
 
-  const info = await api.info();
-  $('#about-version').textContent = `Version ${info.version}`;
   api.onOpenPath(async (filePath) => {
     const file = await api.readFile(filePath);
     if (file) openBytes(file.data, file.name, file.path);

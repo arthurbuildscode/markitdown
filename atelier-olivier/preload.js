@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('atelier', {
   showInFolder: (filePath) => ipcRenderer.invoke('shell:show', filePath),
   defaultDir: () => ipcRenderer.invoke('app:default-dir'),
   scan: (kind) => ipcRenderer.invoke('scan:acquire', kind),
+  useSoftwareDisplay: (reason) => ipcRenderer.invoke('display:use-software', reason),
+  useHardwareDisplay: () => ipcRenderer.invoke('display:use-hardware'),
   setDirty: (dirty) => ipcRenderer.send('app:dirty', dirty),
   pathForFile: (file) => {
     try {

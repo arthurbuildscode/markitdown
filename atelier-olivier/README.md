@@ -12,6 +12,10 @@ Tout le traitement se fait sur l'ordinateur : aucune photo n'est envoyée sur In
 3. L'installation se fait toute seule (aucune question, pas besoin d'être administrateur),
    l'atelier s'ouvre et un raccourci « L'Atelier d'Olivier » apparaît sur le Bureau.
 
+Si la carte graphique du PC est trop ancienne ou son pilote défaillant, l'atelier le détecte au
+démarrage et redémarre tout seul en « mode de compatibilité » (affichage calculé par le
+processeur, un peu plus lent). Le mode en cours est indiqué dans « À propos » (clic sur le logo).
+
 Pour désinstaller : Paramètres Windows → Applications → « L'Atelier d'Olivier ».
 
 ## Ce que fait l'atelier
